@@ -109,6 +109,30 @@ struct AlertPick: View {
 
 // MARK: - The card
 
+/// A task with a date: where it comes from, when, its notes. It is changed in its own app.
+struct TaskCard: View {
+    let c: J
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let from = c.from.string
+        let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "app.uuob.\(c.app.string)")
+        DetailSheet(title: c.title.string, onClose: { dismiss() }) {
+            EmptyView()
+        } content: {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(c.when.string).font(.system(size: 16, weight: .medium)).padding(.top, 10).padding(.bottom, 8)
+                IconRow("tasks", last: !c.hasNotes.bool) { Text("A task from \(from)") }
+                if c.hasNotes.bool { Text(linked(c.notes)).font(.system(size: 15)).textSelection(.enabled).padding(.vertical, 12) }
+                if let app {
+                    Button("Open in \(from)") { dismiss(); NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
+                        .padding(.top, 14)
+                }
+            }
+        }
+    }
+}
+
 struct CardSheet: View {
     @Bindable var model: CalendarModel
     let c: J
@@ -117,6 +141,10 @@ struct CardSheet: View {
     @State private var joiningOpen = false
 
     var body: some View {
+        if c.task.bool { TaskCard(c: c) } else { eventCard }
+    }
+
+    @ViewBuilder private var eventCard: some View {
         let key = c.key.string
         let akey = c.answerKey.string
         DetailSheet(title: c.title.string, onClose: { dismiss() }) {

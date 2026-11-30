@@ -10,12 +10,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.runtime.remember
-import androidx.lifecycle.lifecycleScope
 import app.uuob.kit.AppInfo
 import app.uuob.kit.AppTheme
 import app.uuob.kit.Colors
 import app.uuob.kit.Gate
-import app.uuob.kit.Updater
 import app.uuob.kit.Uuob
 import app.uuob.kit.UuobAlerts
 
@@ -27,8 +25,6 @@ val calendarApp = AppInfo(
   icon = Icons.Rounded.CalendarMonth,
   color = Colors.of("red"),
   version = BuildConfig.VERSION_NAME,
-  updateFeed = "https://raw.githubusercontent.com/jachymri/uuob-releases/main/calendar.json",
-  updateKey = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU5QjY3MTNBQjA5NTI0QzAKUldUQUpKV3dPbkcyV2VzZU9XSWJQT29NWTR3angxNjU1VWJZazJsMi80Zjl6WDJoSWxMK0t3MlUK",
 )
 
 class MainActivity : ComponentActivity() {
@@ -39,13 +35,19 @@ class MainActivity : ComponentActivity() {
     UuobAlerts.askPermission(this)
     Uuob.init(applicationContext, calendarApp)
     Upcoming.askIfNone(applicationContext)
-    val updater = Updater(applicationContext, lifecycleScope)
     setContent {
       AppTheme(calendarApp.color) {
         val model = remember { CalendarModel(applicationContext) }
-        Gate(updater) { CalendarScreen(model, updater) }
+        Gate { CalendarScreen(model) }
       }
     }
+  }
+
+  // Leaving Calendar for the home screen: the widget shows the time now (its
+  // own redraw may be a minute away, or held back by Android).
+  override fun onStop() {
+    super.onStop()
+    UpNext.refresh(applicationContext)
   }
 }
 

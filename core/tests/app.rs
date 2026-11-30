@@ -203,3 +203,26 @@ fn dates_in_numbers_follow_the_chosen_format() {
         assert_eq!(screen(&st)["dateFormat"], json!("dmy"));
     });
 }
+
+#[test]
+fn a_task_on_the_grid_opens_its_own_card() {
+    with_device_zone("Europe/Prague", || {
+        let mut s = state();
+        s["show_tasks"] = json!(true);
+        s["tasks"] = json!([
+            { "id": "t1", "title": "Launch", "notes": "See https://x.test", "due": "2026-11-19", "time": null },
+            { "id": "t2", "title": "Call", "due": "2026-11-19", "time": "14:30" },
+        ]);
+        let thu = &screen(&s)["columns"][3];
+        assert_eq!(thu["tasksAllDay"][0]["key"], json!("task:t1"));
+        assert_eq!(thu["tasksTimed"][0]["key"], json!("task:t2"));
+        let c = card(&s, "task:t1", "2026-11-16", "2026-11-23");
+        assert_eq!(c["task"], json!(true));
+        assert_eq!(c["from"], json!("Tasks"));
+        assert_eq!(c["title"], json!("Launch"));
+        assert_eq!(c["hasNotes"], json!(true));
+        assert!(c["when"].as_str().unwrap().contains("19"));
+        assert!(card(&s, "task:t2", "2026-11-16", "2026-11-23")["when"].as_str().unwrap().ends_with("14:30"));
+        assert_eq!(card(&s, "task:gone", "2026-11-16", "2026-11-23"), Json::Null);
+    });
+}

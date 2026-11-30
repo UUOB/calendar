@@ -160,11 +160,33 @@ fn page_rgb() -> (f64, f64, f64) {
 }
 
 /// A task with a date, from Tasks: a hollow tick and its title.
-fn task_line(title: &str, classes: &[&str]) -> gtk::Box {
+/// A task with a date (from Tasks): a hollow tick and its title; a click opens its card.
+fn task_line(t: &Value, classes: &[&str], sender: &ComponentSender<Calendar>) -> gtk::Box {
     let b = gtk::Box::builder().spacing(6).css_classes(classes.to_vec()).build();
     b.append(&gtk::Box::builder().valign(gtk::Align::Center).css_classes(["tick"]).build());
-    b.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+    b.append(&gtk::Label::builder().label(s(t, "title")).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).build());
+    let click = gtk::GestureClick::new();
+    let (tx, key) = (sender.clone(), s(t, "key").to_string());
+    // Taken on press, so the day under it never sees the click (and makes no new event).
+    click.connect_pressed(|g, _, _, _| {
+        g.set_state(gtk::EventSequenceState::Claimed);
+    });
+    click.connect_released(move |_, _, _, _| tx.input(Msg::Open(key.clone())));
+    b.add_controller(click);
+    b.set_cursor_from_name(Some("pointer"));
     b
+}
+
+/// A task's card: where it comes from, when, its notes. It is changed in its own app.
+fn task_card(c: &Value, root: &adw::ApplicationWindow) {
+    let (d, col) = uuob_kit_gtk::detail_sheet(s(c, "title"), &[]);
+    col.set_spacing(8);
+    col.append(&label(s(c, "when"), &[]));
+    col.append(&uuob_kit_gtk::icon_row(Some("tasks"), &label(&format!("A task from {}", s(c, "from")), &[])));
+    if c["hasNotes"] == json!(true) {
+        col.append(&linked(&c["notes"], &[]));
+    }
+    d.present(Some(root));
 }
 
 fn answer_class(w: &impl IsA<gtk::Widget>, answer: &Value) {
@@ -434,12 +456,19 @@ fn day_column(col: Value, now_minute: i64, hour12: bool, sender: &ComponentSende
             x >= bx && x <= bx + bw && y >= by && y <= by + bh
         }).cloned()
     };
-    // A click on an event opens it.
+    // A click on an event (or a task's mark, drawn over the events) opens it.
     let click = gtk::GestureClick::new();
     {
         let (tx, blocks, a) = (sender.clone(), blocks.clone(), area.clone());
+        let tasks = arr(&col["tasksTimed"]);
         click.connect_released(move |_, _, x, y| {
-            if let Some(b) = hit(&blocks, a.width() as f64, x, y) {
+            let task = tasks.iter().rev().find(|t| {
+                let ty = t["minute"].as_f64().unwrap_or(0.0) / 60.0 * HOUR;
+                y >= ty && y <= ty + 19.0
+            });
+            if let Some(t) = task {
+                tx.input(Msg::Open(s(t, "key").to_string()));
+            } else if let Some(b) = hit(&blocks, a.width() as f64, x, y) {
                 tx.input(Msg::Open(s(&b, "key").to_string()));
             }
         });
@@ -1015,7 +1044,7 @@ impl Calendar {
                 cell.append(&b);
             }
             for t in arr(&col["tasksAllDay"]) {
-                cell.append(&task_line(s(&t, "title"), &["ad-pill", "task"]));
+                cell.append(&task_line(&t, &["ad-pill", "task"], &sender));
             }
             allday_in.append(&cell);
             w.columns.append(&day_column(col.clone(), screen["nowMinute"].as_i64().unwrap_or(0), hour12, sender));
@@ -1162,7 +1191,7 @@ impl Calendar {
                 cell.append(&gtk::Label::builder().label(more).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["more"]).build());
             }
             for t in arr(&c["tasks"]) {
-                cell.append(&task_line(s(&t, "title"), &["mev", "task"]));
+                cell.append(&task_line(&t, &["mev", "task"], &sender));
             }
             // A click on the day itself makes an event there.
             let click = gtk::GestureClick::new();
@@ -1179,6 +1208,9 @@ impl Calendar {
         let c = app::card(&self.state(), key, &from, &to);
         if c.is_null() {
             return;
+        }
+        if c["task"] == json!(true) {
+            return task_card(&c, root);
         }
         // The kit's detail card: the title with Edit and ✕, then the lines and rows.
         let edit = uuob_kit_gtk::icon_btn("edit", 19, "Edit (Ctrl+E)");

@@ -31,13 +31,14 @@ import java.util.Locale
  * last, a red line at the time now, and events for the whole day as a chip
  * above each day. It is drawn as one picture; a tap opens
  * Calendar. Drawn again when the list changes, the clock or time zone
- * changes, and at every five minutes on the clock while the phone is awake
- * (and as soon as it wakes, if one passed while it slept).
+ * changes, when Calendar goes to the background, and at every minute on the
+ * clock while the phone is awake (and as soon as it wakes, if one passed
+ * while it slept): the line for now is labelled to the minute.
  */
 class UpNext : AppWidgetProvider() {
   companion object {
     private const val REDRAW = "app.uuob.calendar.REDRAW"
-    private const val STEP = 5 * 60 * 1000L
+    private const val STEP = 60 * 1000L
 
     fun refresh(ctx: Context) {
       val m = AppWidgetManager.getInstance(ctx)
@@ -47,18 +48,19 @@ class UpNext : AppWidgetProvider() {
     }
 
     /**
-     * The next redraw, at the next five minutes on the clock (the line for now
+     * The next redraw, at the next minute on the clock (the line for now
      * moves). It never wakes the phone: one due while it slept comes as soon as
-     * it wakes. Exact where Android allows it; a repeating, inexact one could
-     * come much later and leave the line at an old time until then.
+     * it wakes. "Allow while idle": Android holds back plain alarms of an app
+     * that isn't open (a few an hour at most), which left the line minutes
+     * behind; these have their own, larger allowance.
      */
     private fun tick(ctx: Context, on: Boolean) {
       val again = PendingIntent.getBroadcast(ctx, 1, Intent(ctx, UpNext::class.java).setAction(REDRAW), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val am = ctx.getSystemService(AlarmManager::class.java)
       if (!on) return am.cancel(again)
       val next = (System.currentTimeMillis() / STEP + 1) * STEP
-      if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExact(AlarmManager.RTC, next, again)
-      else am.setWindow(AlarmManager.RTC, next, 60_000L, again)
+      if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC, next, again)
+      else am.setAndAllowWhileIdle(AlarmManager.RTC, next, again)
     }
 
     private fun draw(ctx: Context, m: AppWidgetManager, id: Int) {

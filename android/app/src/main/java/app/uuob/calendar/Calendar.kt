@@ -3,6 +3,7 @@ package app.uuob.calendar
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +47,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -60,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +79,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
@@ -158,8 +162,6 @@ import app.uuob.kit.SettingsSheet
 import app.uuob.kit.Stack
 import app.uuob.kit.TimeField
 import app.uuob.kit.Tokens
-import app.uuob.kit.UpdateButton
-import app.uuob.kit.Updater
 import app.uuob.kit.Uuob
 import app.uuob.kit.UuobSettings
 import app.uuob.kit.WebField
@@ -555,7 +557,7 @@ class CalendarModel(private val ctx: Context) {
 }
 
 @Composable
-fun CalendarScreen(model: CalendarModel, updater: Updater) {
+fun CalendarScreen(model: CalendarModel) {
   LaunchedEffect(Unit) { model.start() }
   // The line for now moves on, and an app left open overnight rolls over.
   LaunchedEffect(Unit) {
@@ -580,7 +582,7 @@ fun CalendarScreen(model: CalendarModel, updater: Updater) {
   // The calendars: a drawer on phones, the sidebar (or a rail of their colours) on tablets.
   ShortcutsHost(calendarShortcuts(model, files)) {
   SidebarScaffold(model.calsOpen, { model.calsOpen = it }, sidebar = {
-    Sidebar(model, s, updater, files, Modifier.weight(1f))
+    Sidebar(model, s, files, Modifier.weight(1f))
   }, rail = { CalendarRail(model, s) }, footer = {
     SidebarRow("Settings", onClick = { model.calsOpen = false; model.settingsOpen = true }, leading = { Icon24("settings", size = 19.dp, tint = Tokens.text2) })
   }) {
@@ -676,12 +678,11 @@ private fun calendarShortcuts(model: CalendarModel, files: () -> Unit) = Shortcu
 )
 
 @Composable
-private fun Sidebar(model: CalendarModel, s: JSONObject, updater: Updater, files: () -> Unit, modifier: Modifier) {
+private fun Sidebar(model: CalendarModel, s: JSONObject, files: () -> Unit, modifier: Modifier) {
   var menu by remember { mutableStateOf(false) }
   Column(modifier.verticalScroll(rememberScrollState())) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)) {
       SectionLabel("Calendars", Modifier.weight(1f))
-      UpdateButton(updater)
       Box {
         Box(Modifier.size(30.dp).clip(CircleShape).background(if (menu) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent).clickable { menu = !menu }, contentAlignment = Alignment.Center) {
           Icon24("plus", size = 18.dp, stroke = 2.2f, tint = MaterialTheme.colorScheme.primary)
@@ -733,7 +734,8 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Bo
         }
       },
       mod.pointerInput(Unit) { detectTapGestures(onLongPress = { dated = true }, onPress = { tryAwaitRelease(); dated = false }) },
-      fontSize = if (wide) 34.sp else 28.sp, letterSpacing = (-0.8).sp, maxLines = 1,
+      fontSize = if (wide) 34.sp else 28.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false,
+      autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 28.sp),
     )
   }
   val vs = s.arr("views")
@@ -743,8 +745,9 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Bo
   val nav = @Composable {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
       IconBtn("left", { model.move(-1) }, description = "Previous")
-      Box(Modifier.height(32.dp).clip(Pill.shape).background(Tokens.surface2).clickable { model.cursor = today() }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-        Text("Today", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+      // As tall as the view switch beside it on phones.
+      Box(Modifier.height(if (wide) 32.dp else 36.dp).clip(Pill.shape).background(Tokens.surface2).clickable { model.cursor = today() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Text("Today", fontSize = if (wide) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
       }
       IconBtn("right", { model.move(1) }, description = "Next")
     }
@@ -759,17 +762,23 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Bo
       titleText(Modifier.weight(1f)); switch(Modifier, false); nav(); new()
     }
   } else {
-    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      // The menu (the calendars' drawer) before the title on phones, as in every app's toolbar.
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (phone) IconBtn("menu", { model.calsOpen = true }, description = "Calendars")
-        titleText(Modifier.weight(1f)); new()
-      }
-      // A compact switch (at most four views), then ‹ Today › at the row's end, as on a computer.
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        switch(Modifier, true)
+    Column(Modifier.padding(bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
+      // The controls on top: on phones the menu (the calendars' drawer), then a compact
+      // switch (at most four views), and the + at the row's end.
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.offset(x = if (phone) (-7).dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+          if (phone) IconBtn("menu", { model.calsOpen = true }, description = "Calendars")
+          switch(Modifier, true)
+        }
         Spacer(Modifier.weight(1f))
-        nav()
+        new()
+      }
+      // Then the title, with ‹ Today › at the row's end; a long month shrinks rather than
+      // running into it. The icons' own margins are pulled in, so the menu lines up with
+      // the title under it and the › with the + above it.
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        titleText(Modifier.weight(1f))
+        Box(Modifier.offset(x = 7.dp)) { nav() }
       }
     }
   }
@@ -839,7 +848,7 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
             Text(p.optString("title"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, textDecoration = if (answer == "no") TextDecoration.LineThrough else null)
           }
         }
-        c.arr("tasksAllDay").forEach { t -> TaskMark(t.optString("title"), Modifier.fillMaxWidth()) }
+        c.arr("tasksAllDay").forEach { t -> TaskMark(t.optString("title"), Modifier.fillMaxWidth()) { model.open(t.optString("key")) } }
       }
     }
   }
@@ -856,8 +865,8 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
 
 /** `.task-mark` / `.pill.task`: a task with a date, a small ring and its title. */
 @Composable
-private fun TaskMark(title: String, modifier: Modifier) {
-  Row(modifier.clip(RoundedCornerShape(6.dp)).background(Tokens.surface2).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun TaskMark(title: String, modifier: Modifier, onClick: () -> Unit) {
+  Row(modifier.clip(RoundedCornerShape(6.dp)).background(Tokens.surface2).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     Box(Modifier.size(10.dp).border(1.5.dp, Tokens.text3, CircleShape))
     Text(title, fontSize = 12.sp, color = Tokens.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
@@ -893,20 +902,29 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, modif
       for (h in 0 until 24) drawLine(line, Offset(0f, h * hourPx), Offset(size.width, h * hourPx), 1f)
       drawLine(line, Offset(0f, 0f), Offset(0f, size.height), 1f)
     }
-    c.arr("timed").forEach { b ->
-      val lanes = maxOf(1, b.optInt("lanes"))
-      val lane = b.optInt("lane")
-      val top = HOUR * (b.optInt("start") / 60f)
-      val h = maxOf(22.dp, HOUR * ((b.optInt("end") - b.optInt("start")) / 60f) - 2.dp)
-      val bw = w / lanes
+    val bg = MaterialTheme.colorScheme.background
+    stack(c.arr("timed")).forEach { (b, depth, nudge) -> key(b.optString("key")) {
+      val start = b.optInt("start")
+      val full = HOUR * ((b.optInt("end") - start) / 60f) - 2.dp
+      // Lower by the titles above it, but never past its own end.
+      val shift = minOf(NUDGE * nudge, maxOf(0.dp, full - 22.dp))
+      val top = HOUR * (start / 60f) + shift
+      val h = maxOf(22.dp, full - shift)
+      // Each sheet over the ones it overlaps sits a step further right, so the
+      // ones below show their edge (and above it, their title).
+      val indent = minOf(STEP * depth, w * 0.55f)
+      val bw = w - indent
       val col = Colors.of(b.optString("color"))
       val answer = b.text("answer")
       val shape = RoundedCornerShape(7.dp)
       val src = remember { MutableInteractionSource() }
       val pressed by src.collectIsPressedAsState()
       Box(
-        Modifier.offset(x = bw * lane + 2.dp, y = top).width(bw - 4.dp).height(h).scale(if (pressed) 0.98f else 1f)
-          .alpha(fadeOf(b)).clip(shape).eventLook(col, answer, tintOf(b), shape)
+        Modifier.offset(x = indent + 2.dp, y = top).width(bw - 4.dp).height(h).scale(if (pressed) 0.98f else 1f)
+          // Opaque, also when faded, and outlined: a sheet on top hides the ones under it.
+          .then(if (depth > 0) Modifier.shadow(2.dp, shape) else Modifier)
+          .clip(shape).background(bg).alpha(fadeOf(b)).eventLook(col, answer, tintOf(b), shape)
+          .then(if (depth > 0) Modifier.border(1.dp, bg, shape) else Modifier)
           .clickable(src, null) { model.open(b.optString("key")) },
       ) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(col.copy(alpha = tint(TintKind.of(b)).edge)))
@@ -940,8 +958,9 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, modif
           if (where.isNotEmpty()) Text(where, fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
+      }
     }
-    c.arr("tasksTimed").forEach { t -> TaskMark(t.optString("title"), Modifier.offset(y = HOUR * (t.optInt("minute") / 60f)).padding(horizontal = 2.dp).fillMaxWidth()) }
+    c.arr("tasksTimed").forEach { t -> TaskMark(t.optString("title"), Modifier.offset(y = HOUR * (t.optInt("minute") / 60f)).padding(horizontal = 2.dp).fillMaxWidth()) { model.open(t.optString("key")) } }
     drag?.let { (from, to) ->
       val shape = RoundedCornerShape(7.dp)
       Box(Modifier.offset(y = HOUR * (from / 60f)).fillMaxWidth().height(HOUR * ((to - from) / 60f)).padding(horizontal = 2.dp).alpha(0.85f).clip(shape).background(mix(accent, 0.24f, MaterialTheme.colorScheme.background)).border(1.dp, accent, shape)) {
@@ -954,6 +973,25 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, modif
       Box(Modifier.offset(y = y - 1.dp).fillMaxWidth().height(2.dp).background(red))
       Box(Modifier.offset(x = (-5).dp, y = y - 5.dp).size(10.dp).clip(CircleShape).background(red))
     }
+  }
+}
+
+private val STEP = 14.dp
+private val NUDGE = 17.dp
+
+/**
+ * Events that overlap, stacked like sheets of paper instead of squeezed side
+ * by side: in the order they start (a longer one first), each drawn over the
+ * ones before it. `depth`: how many of those it overlaps (it sits that many
+ * steps to the right); `nudge`: how many of them start at about the same time
+ * (it sits that many title lines lower, so their titles stay readable).
+ */
+private fun stack(blocks: List<JSONObject>): List<Triple<JSONObject, Int, Int>> {
+  val sorted = blocks.sortedWith(compareBy<JSONObject> { it.optInt("start") }.thenByDescending { it.optInt("end") })
+  val end = { b: JSONObject -> maxOf(b.optInt("end"), b.optInt("start") + 15) }
+  return sorted.mapIndexed { i, b ->
+    val under = sorted.subList(0, i).filter { end(it) > b.optInt("start") }
+    Triple(b, under.size, under.count { b.optInt("start") - it.optInt("start") < 15 })
   }
 }
 
@@ -1115,7 +1153,7 @@ private fun MonthView(model: CalendarModel, s: JSONObject, wide: Boolean) {
               }
             }
             if (c.optInt("more") > 0) Text("+${c.optInt("more")} more", fontSize = 11.sp, lineHeight = 13.sp, color = Tokens.text2, modifier = Modifier.padding(horizontal = 6.dp))
-            if (wide) c.arr("tasks").forEach { t -> TaskMark(t.optString("title"), Modifier.fillMaxWidth()) }
+            if (wide) c.arr("tasks").forEach { t -> TaskMark(t.optString("title"), Modifier.fillMaxWidth()) { model.open(t.optString("key")) } }
           }
         }
       }
@@ -1185,8 +1223,28 @@ private fun CardRow(icon: String, modifier: Modifier = Modifier, color: Color? =
   }
 }
 
+/** A task with a date: where it comes from, when, its notes. It is changed in its own app. */
+@Composable
+private fun TaskCard(model: CalendarModel, c: JSONObject) {
+  val ctx = LocalContext.current
+  val from = c.optString("from")
+  val open = remember(from) { ctx.packageManager.getLaunchIntentForPackage("app.uuob.${c.optString("app")}") }
+  DetailSheet(c.optString("title"), { model.card = null }) {
+    Text(c.optString("when"), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+    Spacer(Modifier.height(6.dp))
+    CardRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 15.sp, modifier = Modifier.weight(1f)) }
+    if (c.optBoolean("hasNotes")) LinkedText(c.arr("notes"), Modifier.padding(top = 14.dp))
+    if (open != null) Row(
+      Modifier.fillMaxWidth().padding(top = 18.dp).height(46.dp).clip(RoundedCornerShape(14.dp)).background(Tokens.surface2)
+        .clickable { model.card = null; ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+    ) { Text("Open in $from", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) }
+  }
+}
+
 @Composable
 private fun CardSheet(model: CalendarModel, c: JSONObject) {
+  if (c.optBoolean("task")) return TaskCard(model, c)
   val uri = LocalUriHandler.current
   var peopleOpen by remember(c.optString("answerKey")) { mutableStateOf(false) }
   var joiningOpen by remember(c.optString("answerKey")) { mutableStateOf(false) }

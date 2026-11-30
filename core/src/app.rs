@@ -437,7 +437,9 @@ pub fn screen(st: &Json) -> Json {
         answer_of(e, &emails, chosen).map_or(Json::Null, |a| json!(a))
     };
     let tasks: Vec<Json> = if show_tasks { arr(&st["tasks"]).into_iter().filter(|x| !truthy(x.get("done"))).collect() } else { vec![] };
-    let tasks_on = |d: &str| -> Vec<Json> { tasks.iter().filter(|x| s(x, "due") == Some(d)).map(|x| json!({ "id": x["id"], "title": x["title"], "time": x["time"] })).collect() };
+    let tasks_on = |d: &str| -> Vec<Json> {
+        tasks.iter().filter(|x| s(x, "due") == Some(d)).map(|x| json!({ "id": x["id"], "key": task_key(x), "title": x["title"], "time": x["time"] })).collect()
+    };
 
     // What kind of event it is, for a quiet shade of its calendar's colour on screen.
     let now_min = { let (h, m) = zones::hm(Some(&today_wall.time)); h * 60 + m };
@@ -658,6 +660,9 @@ pub fn layout(list: &[Json]) -> Vec<(Json, i64, i64)> {
 /// The card for the occurrence with `key` (from what `screen` showed): its
 /// lines, people, notes and answer.
 pub fn card(st: &Json, key: &str, from: &str, to: &str) -> Json {
+    if key.starts_with(TASK) {
+        return task_card(st, key);
+    }
     let p = prefs_of(&arr(&st["prefs"]));
     let hour12 = truthy(st.get("hour12"));
     let events: Vec<Json> = arr(&st["events"]).into_iter().map(|mut e| { e["calendar"] = e.get("container").cloned().unwrap_or(Json::Null); e }).collect();
@@ -689,6 +694,29 @@ pub fn card(st: &Json, key: &str, from: &str, to: &str) -> Json {
         "hasNotes": n["text"].as_str().is_some_and(|t| !t.is_empty()), "hasJoining": n["joining"].as_str().is_some_and(|t| !t.is_empty()),
         "asksAnswer": crate::details::asks_answer(&e, &emails), "answer": answer_of(&e, &emails, chosen.as_deref()),
         "answerKey": answer_key(&e),
+    })
+}
+
+/// A task's key on the screen: tasks come from the Tasks app, not from a calendar.
+const TASK: &str = "task:";
+
+fn task_key(t: &Json) -> String {
+    format!("{TASK}{}", s(t, "id").unwrap_or(""))
+}
+
+/// The card of a task with a date (Tasks' record: `{ title, notes, due, time }`):
+/// read only, and it says where it comes from; it is changed in Tasks.
+fn task_card(st: &Json, key: &str) -> Json {
+    let Some(t) = arr(&st["tasks"]).into_iter().find(|t| task_key(t) == key) else { return Json::Null };
+    let date = s(&t, "due").unwrap_or("");
+    let when = match s(&t, "time").filter(|v| !v.is_empty()) {
+        Some(time) => format!("{} · {}", long_day(date), friendly_time(time, truthy(st.get("hour12")))),
+        None => long_day(date),
+    };
+    let notes = s(&t, "notes").unwrap_or("").trim();
+    json!({
+        "task": true, "title": t["title"], "when": when, "from": "Tasks", "app": "tasks",
+        "notes": crate::details::linkify(notes), "hasNotes": !notes.is_empty(),
     })
 }
 

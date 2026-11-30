@@ -314,7 +314,7 @@ struct WeekView: View {
                 ForEach(cols, id: \.dateId) { col in
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(col.allDay.array, id: \.keyId) { p in AllDayPill(model: model, p: p) }
-                        ForEach(col.tasksAllDay.array, id: \.titleId) { t in TaskMark(title: t.title.string) }
+                        ForEach(col.tasksAllDay.array, id: \.titleId) { t in TaskMark(title: t.title.string) { model.open(t.key.string) } }
                     }
                     .padding(.horizontal, 2).padding(.vertical, 3)
                     .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
@@ -413,7 +413,7 @@ struct DayColumn: View {
                         .offset(x: lane / lanes * w + 2, y: top)
                 }
                 ForEach(col.tasksTimed.array, id: \.titleId) { t in
-                    TaskMark(title: t.title.string).frame(width: max(8, w - 4), alignment: .leading)
+                    TaskMark(title: t.title.string) { model.open(t.key.string) }.frame(width: max(8, w - 4), alignment: .leading)
                         .offset(x: 2, y: CGFloat(t.minute.double) / 60 * HOUR).allowsHitTesting(false)
                 }
                 if let d = drag {
@@ -560,7 +560,11 @@ struct AllDayPill: View {
 /// A task with a date, from Tasks (`.task-mark`): a hollow tick and its title on grey.
 struct TaskMark: View {
     let title: String
+    let open: () -> Void
     var body: some View {
+        Button(action: open) { mark }.buttonStyle(.plain).uuobHint(title)
+    }
+    private var mark: some View {
         HStack(spacing: 6) {
             Circle().strokeBorder(Look.text3, lineWidth: 1.5).frame(width: 10, height: 10)
             Text(title).lineLimit(1)
@@ -625,7 +629,7 @@ struct MonthCell: View {
             }
             ForEach(c.items.array, id: \.keyId) { it in MonthItem(model: model, it: it) }
             if c.more.int > 0 { Text("+\(c.more.int) more").lineLimit(1).font(.system(size: 11)).foregroundStyle(Look.text2).padding(.horizontal, 6) }
-            ForEach(c.tasks.array, id: \.titleId) { t in TaskMark(title: t.title.string) }
+            ForEach(c.tasks.array, id: \.titleId) { t in TaskMark(title: t.title.string) { model.open(t.key.string) } }
             Spacer(minLength: 0)
         }
         .padding(4)
