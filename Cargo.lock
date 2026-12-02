@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-core"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "jiff",
  "regex-lite",
@@ -385,7 +385,7 @@ dependencies = [
 
 [[package]]
 name = "calendar-linux"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "calendar-core",
  "pangocairo",
