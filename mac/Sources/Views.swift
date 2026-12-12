@@ -16,21 +16,22 @@ struct CalendarView: View {
             CalendarRail(model: model, updater: updater, s: s)
         } content: {
             GeometryReader { geo in
-                let w = geo.size.width
-                let pad: CGFloat = w < 640 ? 14 : 28
                 VStack(spacing: 0) {
-                    Header(model: model, s: s, compact: w < 640)
+                    Header(model: model, s: s, compact: geo.size.width < 600)
                     switch s.view.string {
                     case "month": MonthView(model: model, s: s)
                     case "year": YearView(model: model, s: s)
                     default: WeekView(model: model, s: s)
                     }
                 }
-                .padding(.horizontal, pad).padding(.top, 26)
+                // The days fit the page's width inside its margins.
+                .background(GeometryReader { inner in
+                    Color.clear.onAppear { fit(inner.size.width) }.onChange(of: inner.size.width) { fit(inner.size.width) }
+                })
+                // The kit's page frame; the grid runs to the window's foot.
+                .pageFrame(maxWidth: nil, bottom: 0)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Look.bg)
-                .onAppear { fit(w, pad) }
-                .onChange(of: w) { fit(w, pad) }
                 // ← → and T move through days without a modifier, when no field has the keys.
                 .focusable().focusEffectDisabled()
                 .onKeyPress(.leftArrow) { model.move(-1); return .handled }
@@ -69,9 +70,9 @@ struct CalendarView: View {
 }
 
 extension CalendarView {
-    /// How many days fit in the calendar's width `w`: each column at least 96 points, after the hours on the left.
-    func fit(_ w: CGFloat, _ pad: CGFloat) {
-        let n = max(1, Int((w - pad * 2 - 56) / 96))
+    /// How many days fit in the page's width `w`: each column at least 96 points, after the hours on the left.
+    func fit(_ w: CGFloat) {
+        let n = max(1, Int((w - 56) / 96))
         let next = n >= 7 ? nil : n
         if model.fit != next { model.fit = next }
     }
@@ -86,7 +87,6 @@ struct CalendarRail: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Color.clear.frame(height: 30) // the window's buttons
             RailButton("plus", help: "New calendar") {
                 model.calSheet = J(["name": "", "color": Palette.names[(s.calendars.array.count + 1) % Palette.names.count]])
             }
@@ -99,11 +99,10 @@ struct CalendarRail: View {
                 } action: { model.toggleCal(c.id) }
             }
             RailButton(help: s.showTasks.bool ? "Hide tasks" : "Show tasks", selected: s.showTasks.bool) {
-                Ico("tasks", size: 19)
+                Ico("tasks", size: 20)
             } action: { model.toggleTasks() }
             Spacer()
         }
-        .padding(.top, 4)
     }
 }
 
@@ -114,22 +113,6 @@ struct Keyed: Identifiable {
     init(_ value: J, id: String) {
         self.value = value
         self.id = id
-    }
-}
-
-/// The web version's toast: a small pill at the bottom.
-struct Toast: View {
-    let text: String
-    var body: some View {
-        if !text.isEmpty {
-            Text(text).font(.system(size: 15, weight: .medium)).foregroundStyle(Look.text)
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(Look.elevated, in: Capsule())
-                .overlay(Capsule().strokeBorder(Look.lineStrong))
-                .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
-                .padding(.bottom, 28)
-                .transition(.opacity)
-        }
     }
 }
 
@@ -150,33 +133,24 @@ struct Sidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                // Room for the window's buttons, and the update button when there is one.
-                HStack { Spacer(); UpdateButton(updater: updater) }.frame(minHeight: 28).padding(.bottom, 4)
-                HStack {
-                    SectionLabel("Calendars")
-                    Spacer()
-                    Menu {
-                        Button { model.calSheet = J(["name": "", "color": Palette.names[(s.calendars.array.count + 1) % Palette.names.count]]) } label: { Text("New calendar") }
-                        Button { model.pickFiles() } label: { Text("Import a file") }
-                        Button { model.subscribing = true } label: { Text("Subscribe to a link") }
-                    } label: {
-                        Ico("plus", size: 18, stroke: 2.2).foregroundStyle(Look.accent).frame(width: 30, height: 30).contentShape(Circle())
-                    }
-                    .menuStyle(.button).buttonStyle(IconButtonStyle()).menuIndicator(.hidden).fixedSize()
-                    .uuobHint("Add a calendar")
-                }
-                .padding(.leading, 8).padding(.bottom, 4)
+                // The update button when there is one (the kit leaves room for the window's buttons).
+                UpdateButton(updater: updater).frame(maxWidth: .infinity, alignment: .trailing)
+                SidebarLabel("Calendars", first: true)
                 ForEach(s.calendars.array) { c in CalRow(model: model, c: c) }
-                SectionLabel("From other apps").padding(.top, 28).padding(.leading, 8).padding(.bottom, 4)
+                SidebarAddRow("Add calendar…", spacing: 12, menu: {
+                    Button { model.calSheet = J(["name": "", "color": Palette.names[(s.calendars.array.count + 1) % Palette.names.count]]) } label: { Text("New calendar") }
+                    Button { model.subscribing = true } label: { Text("Subscribe to a link") }
+                    Button { model.pickFiles() } label: { Text("Import a file") }
+                })
+                SidebarLabel("From other apps").padding(.top, 28)
                 HStack(spacing: 12) {
                     Button { model.toggleTasks() } label: { Check(on: s.showTasks.bool, ring: Look.text2) }.buttonStyle(PressStyle()).uuobHint("Show tasks")
-                    Text("Tasks with dates").font(.system(size: 15, weight: .medium))
+                    Text("Tasks with dates").font(.system(size: 15, weight: .medium)).fixedSize()
                     Spacer()
                     if !s.showTasks.bool { Ico("lock", size: 14).foregroundStyle(Look.text3) }
                 }
-                .padding(.horizontal, 8).padding(.vertical, 7)
+                .padding(.horizontal, 10).padding(.vertical, 7)
             }
-            .padding(.horizontal, 16).padding(.top, 20)
         }
     }
 }
@@ -198,7 +172,7 @@ struct CalRow: View {
                 .buttonStyle(IconButtonStyle()).frame(width: 28, height: 28).opacity(hover ? 1 : 0)
                 .uuobHint(c.from.isNull ? "Edit" : "About this calendar")
         }
-        .padding(.horizontal, 8).padding(.vertical, 3)
+        .padding(.horizontal, 10).padding(.vertical, 3)
         .background(hover ? Look.hover : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { hover = $0 }
     }
@@ -211,7 +185,8 @@ struct CalRow: View {
 /// format chosen in Settings (25.11 2026), until the pointer leaves.
 struct DateTitle: View {
     let s: J
-    var compact = false
+    /// A narrow window: the kit's smaller title.
+    @Environment(\.uuobCompact) private var compact
     @State private var showDate = false
     @State private var wait: Task<Void, Never>?
 
@@ -220,7 +195,7 @@ struct DateTitle: View {
         let text = showDate
             ? Text(s.title.date.string).fontWeight(.bold) + (s.dateFormat.string == "ymd" ? Text("") : year)
             : s.view.string == "year" ? Text(s.title.year.text).fontWeight(.bold) : Text(s.title.month.string).fontWeight(.bold) + year
-        text.font(.system(size: compact ? 26 : 34)).tracking(-0.85).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
+        text.font(.system(size: compact ? 28 : 34)).tracking(-0.85).lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
             .monospacedDigit()
             .onHover { inside in
                 wait?.cancel()
@@ -245,7 +220,7 @@ struct Header: View {
     var menu: (() -> Void)?
 
     var body: some View {
-        let title = DateTitle(s: s, compact: compact)
+        let title = DateTitle(s: s)
         let menuButton = Group { if let menu { IconButton("menu", size: 20, help: "Calendars") { menu() } } }
         let switcher = Segmented(s.views.array.map { ($0.id, $0.name.string) }, selected: s.view.string) { model.show($0) }.fixedSize()
         let nav = HStack(spacing: 2) {
@@ -253,10 +228,7 @@ struct Header: View {
             Button("Today") { model.cursor = today() }.buttonStyle(UuobButton(small: true)).fixedSize()
             IconButton("right", size: 22, help: "Next") { model.move(1) }
         }.fixedSize()
-        let new = Button { model.newEventOn(nil) } label: {
-            Ico("plus", size: 20, stroke: 2.2).foregroundStyle(.white).frame(width: 36, height: 36).background(Look.accent, in: Circle())
-        }
-        .buttonStyle(PressStyle()).uuobHint("New event")
+        let new = PlusButton(help: "New event") { model.newEventOn(nil) }
         Group {
             if compact {
                 VStack(alignment: .leading, spacing: 10) {
@@ -673,17 +645,6 @@ struct MonthItem: View {
     }
 }
 
-/// Settings on the toggle's line at the sidebar's foot; closes the sidebar
-/// shown over a narrow window first.
-struct SettingsFoot: View {
-    let open: () -> Void
-    @Environment(\.uuobClosePeek) private var closePeek
-    var body: some View {
-        SidebarRow(title: "Settings") { Ico("settings", size: 19).foregroundStyle(Look.text2) } action: { closePeek(); open() }
-            .uuobHint("Settings (⌘,)")
-    }
-}
-
 /// The year as small squares, a day each (GitHub's activity graph): weeks run
 /// across, weekdays down, each as deep in the accent colour as the day is booked
 /// (its timed events, overlaps counted once, from the core). A narrow window
@@ -697,7 +658,7 @@ struct YearView: View {
         let weeks = y.weeks.array.map { $0.array }
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 14) {
-                if geo.size.width >= 640 {
+                if geo.size.width >= 600 {
                     wide(weeks, width: geo.size.width)
                     Spacer(minLength: 0)
                 } else {

@@ -28,20 +28,6 @@ struct FieldMenu: View {
     }
 }
 
-/// A date field ("YYYY-MM-DD" in and out).
-struct DateField: View {
-    let date: String
-    let set: (String) -> Void
-    var body: some View {
-        let d = ISO8601DateFormatter.day.date(from: date) ?? Date()
-        DatePicker("", selection: Binding(get: { d }, set: { set(ISO8601DateFormatter.day.string(from: $0)) }), displayedComponents: .date)
-            .labelsHidden().datePickerStyle(.field).font(.system(size: 17))
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-            .background(Look.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Look.line))
-    }
-}
-
 extension ISO8601DateFormatter {
     /// "YYYY-MM-DD" in this Mac's time zone.
     static let day: ISO8601DateFormatter = {
@@ -167,26 +153,23 @@ struct CardSheet: View {
                             Spacer()
                             Text(m.host.string).font(.system(size: 13, weight: .medium)).opacity(0.8)
                         }
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 16).frame(height: 50)
-                        .background(Look.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .buttonStyle(PressStyle()).padding(.top, 18)
+                    .buttonStyle(UuobButton(.primary, large: true)).environment(\.fillButtons, true).padding(.top, 18)
                 }
                 VStack(alignment: .leading, spacing: 0) {
-                    if !c.place.string.isEmpty { row("place") { Text(c.place.string) } }
+                    if !c.place.string.isEmpty { row("place", last: lastRow == "place") { Text(c.place.string) } }
                     if let u = c.url.str {
-                        Button { open(u) } label: { row("link") { Text(c.url_shown.string).foregroundStyle(Look.accent) } }.buttonStyle(.plain)
+                        Button { open(u) } label: { row("link", last: lastRow == "link") { Text(c.url_shown.string).foregroundStyle(Look.accentText) } }.buttonStyle(.plain)
                     }
                     if c.timed.bool {
-                        row("bell") {
+                        row("bell", last: lastRow == "bell") {
                             AlertPick(options: c.alertOptions.array, current: c.alert.string, plain: true) { model.ownAlert(akey, $0) }
                         }
                     }
                     let people = c.people.array
                     if !people.isEmpty {
                         Button { withAnimation(.easeOut(duration: 0.18)) { peopleOpen.toggle() } } label: {
-                            row("people") {
+                            row("people", last: lastRow == "people" && !peopleOpen) {
                                 HStack {
                                     Text(c.peopleSummary.string)
                                     Spacer()
@@ -226,17 +209,18 @@ struct CardSheet: View {
         }
     }
 
-    /// `.row`: an icon and a line, a hairline under it.
-    private func row<C: View>(_ icon: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 12) {
-            Ico(icon, size: 20, stroke: 1.8).foregroundStyle(Look.text2)
-            content()
-        }
-        .font(.system(size: 15))
-        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-        .padding(.vertical, 2)
-        .overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
-        .contentShape(Rectangle())
+    /// `.row`: the kit's row, an icon and a line, a hairline under it.
+    private func row<C: View>(_ icon: String, last: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
+        IconRow(icon, last: last, content: content)
+    }
+
+    /// The row with nothing under it (no notes, no joining details): it gets no hairline.
+    private var lastRow: String? {
+        if c.hasNotes.bool || c.hasJoining.bool { return nil }
+        if !c.people.array.isEmpty { return "people" }
+        if c.timed.bool { return "bell" }
+        if c.url.str != nil { return "link" }
+        return c.place.string.isEmpty ? nil : "place"
     }
 
     private func person(_ p: J) -> some View {
@@ -326,7 +310,7 @@ struct EventSheet: View {
                         DatePicker("", selection: dayBinding(dk), displayedComponents: .date).labelsHidden().datePickerStyle(.field).fixedSize()
                         if !allDay {
                             TimeField(value: Binding(get: { e[tk].str }, set: { if let t = $0 { ed[tk] = t } }), hour12: model.settings.hour12)
-                                .textFieldStyle(.plain).multilineTextAlignment(.trailing).frame(width: 72)
+                                .textFieldStyle(.plain).multilineTextAlignment(.center).frame(width: 52).valueBox()
                         }
                     }
                 }
@@ -465,7 +449,7 @@ struct CalSheet: View {
                     rows(id)
                 } footer: {
                     HStack {
-                        Button("Leave calendar", role: .destructive) { model.deleteCal(id, subscribed: false) }.buttonStyle(UuobButton(.danger, small: true))
+                        Button("Leave calendar", role: .destructive) { model.deleteCal(id, subscribed: false) }.buttonStyle(UuobButton(.danger))
                         Spacer()
                     }
                     .padding(.top, 18)
@@ -482,16 +466,7 @@ struct CalSheet: View {
                           },
                           onDelete: id == nil || start.main.bool ? nil : { model.deleteCal(id!, subscribed: start.subscribed.bool) }) {
                     // Its colour, under the name.
-                    HStack(spacing: 10) {
-                        ForEach(Palette.names, id: \.self) { c in
-                            Button { color = c } label: {
-                                Circle().fill(Palette.color(c)).frame(width: 22, height: 22)
-                                    .overlay(Circle().strokeBorder(Look.text, lineWidth: c == color ? 2 : 0).padding(-3))
-                            }
-                            .buttonStyle(PressStyle()).uuobHint(c)
-                        }
-                    }
-                    .padding(.vertical, 4)
+                    ColorSwatches(selection: $color).padding(.vertical, 6)
                 } content: {
                     if let id { rows(id) }
                 }
@@ -517,7 +492,7 @@ struct CalSheet: View {
             Button { model.exportCal(id) } label: { IconRow("download", last: start.main.bool || !start.from.isNull) { Text("Save as .ics file"); Spacer() } }.buttonStyle(.plain)
             if !start.main.bool && start.from.isNull {
                 Button { model.share(id) } label: {
-                    IconRow("share", last: true) { Text(start.sharedWith.array.isEmpty ? "Share calendar…" : start.note.string).foregroundStyle(Look.accent); Spacer() }
+                    IconRow("share", last: true) { Text(start.sharedWith.array.isEmpty ? "Share calendar…" : start.note.string).foregroundStyle(Look.accentText); Spacer() }
                 }
                 .buttonStyle(.plain)
             }
@@ -582,7 +557,7 @@ struct ImportSheet: View {
                     }
                     model.runImport(out)
                 }
-                .buttonStyle(UuobButton(.primary, small: true)).keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(UuobButton(.primary)).keyboardShortcut(.return, modifiers: .command)
                 .disabled(!items.contains { $0.error.isNull })
             }
             .padding(.top, 18)
@@ -606,7 +581,7 @@ struct ImportResult: View {
         let n = r.unreadable.int
         if n > 0 { text += " \(n) \(n == 1 ? "event repeats" : "events repeat") in a way this calendar can't show yet; they appear only the first time." }
         let z = r.zones.array.map(\.string)
-        if !z.isEmpty { text += " Times in \(z.joined(separator: ", ")) were read in the calendar's own time zone." }
+        if !z.isEmpty { text += " Times in \(z.joined(separator: ", ")) were read in the calendar’s own time zone." }
         return ChoiceSheet(title: "Import", message: text + "\n\nImporting the same file again updates these events instead of adding them twice.", choices: [("Done", .primary, {})], cancel: false)
     }
 }

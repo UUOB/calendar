@@ -184,7 +184,9 @@ fn task_card(c: &Value, root: &adw::ApplicationWindow) {
     col.append(&label(s(c, "when"), &[]));
     col.append(&uuob_kit_gtk::icon_row(Some("tasks"), &label(&format!("A task from {}", s(c, "from")), &[])));
     if c["hasNotes"] == json!(true) {
-        col.append(&linked(&c["notes"], &[]));
+        let notes = uuob_kit_gtk::icon_row(Some("notes"), &linked(&c["notes"], &[]));
+        notes.add_css_class("last");
+        col.append(&notes);
     }
     d.present(Some(root));
 }
@@ -267,7 +269,10 @@ fn day_column(col: Value, now_minute: i64, hour12: bool, sender: &ComponentSende
                 cr.rectangle(0.0, 0.0, wd, ht as f64);
                 let _ = cr.fill();
             }
-            cr.set_source_rgba(fr, fgc, fb, 0.08);
+            // Hour and column lines in the kit's line token (`uuob_line`, P22), as every divider.
+            #[allow(deprecated)]
+            let line = a.style_context().lookup_color("uuob_line").unwrap_or(gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), 0.11));
+            cr.set_source_rgba(line.red() as f64, line.green() as f64, line.blue() as f64, line.alpha() as f64);
             cr.set_line_width(1.0);
             for h in 0..24 {
                 cr.move_to(0.0, h as f64 * HOUR + 0.5);
@@ -546,41 +551,31 @@ fn style() {
     }
     css.load_from_string(&format!(
         "{checks}
-         .side-col {{ padding: 6px 16px 18px; }}
-         .side-label {{ margin: 0 0 4px 8px; }}
+         .side-label {{ margin: 0 0 4px 10px; }}
          .other-apps {{ margin-top: 28px; }}
          .cal-row {{ padding: 4px 0; }}
-         list.navigation-sidebar row {{ border-radius: 10px; padding: 3px 8px; }}
+         list.navigation-sidebar row {{ border-radius: 10px; margin: 0 0 2px; padding: 3px 8px; }}
          .cal-name {{ font-weight: 500; }}
          menubutton.add-cal > button {{ min-width: 30px; min-height: 30px; }}
-         popover.web-menu-pop > contents {{ background: @uuob_surface2; border: 1px solid alpha(@window_fg_color, 0.14); border-radius: 14px; padding: 6px; box-shadow: 0 12px 32px rgba(0,0,0,0.2); }}
-         button.web-menu-item {{ min-height: 40px; padding: 0 12px; border-radius: 9px; background: none; box-shadow: none; font-size: 15px; font-weight: 500; min-width: 186px; }}
-         button.web-menu-item:hover {{ background: alpha(@window_fg_color, 0.06); }}
          .cal-row button.icon-btn.sm {{ min-width: 28px; min-height: 28px; opacity: 0; transition: opacity 150ms; }}
          row:hover .cal-row button.icon-btn.sm, .cal-row button.icon-btn.sm:focus {{ opacity: 1; }}
-         check {{ border-radius: 999px; min-width: 18px; min-height: 18px; }}
-         .tasks-check {{ margin-left: 8px; }}
-         .tasks-check label {{ margin-left: 10px; font-weight: 500; }}
+         .tasks-check {{ margin-left: 11px; }}
+         .tasks-check label {{ margin-left: 6px; font-weight: 500; }}
          .tasks-check check {{ border-color: @uuob_text2; }}
          .tasks-check check:checked {{ background: @uuob_text2; }}
          button.btn.settings-btn {{ color: @uuob_text2; background: none; padding: 0 10px; }}
          button.btn.settings-btn:hover {{ color: @window_fg_color; background: alpha(@window_fg_color, 0.06); }}
-         .cal-main {{ padding: 0 28px 0; }}
-         .cal-main.narrow {{ padding: 0 12px 0; }}
-         .large-title.narrow-title {{ font-size: 28px; }}
+         .page-column.cal-page {{ padding-bottom: 0; }}
          .cal-main.narrow .mh {{ padding: 0 0 6px; }}
          .cal-main.narrow .cell {{ min-height: 64px; }}
-         .cal-header {{ margin: 0 0 18px; }}
-         .cal-header .large-title {{ font-weight: 700; }}
-         button.btn.new {{ min-width: 36px; min-height: 36px; padding: 0; }}
          button.head {{ padding: 6px 0 10px; background: none; box-shadow: none; }}
          .wd {{ font-size: 13px; color: @uuob_text2; font-weight: 500; letter-spacing: 0.4px; }}
-         .dn {{ font-size: 20px; font-weight: 600; min-width: 34px; min-height: 34px; border-radius: 999px; }}
+         .dn {{ font-size: 22px; font-weight: 600; min-width: 34px; min-height: 34px; border-radius: 999px; }}
          button.head.today .dn {{ background: @uuob_red; color: white; }}
          button.head.today .wd {{ color: @uuob_red; }}
          separator.strong-line {{ background: alpha(@window_fg_color, 0.14); min-height: 1px; }}
          .ad-cell {{ padding: 3px 2px; min-height: 30px; border-left: 1px solid @uuob_line; }}
-         .gutter {{ padding: 6px 8px 0 0; font-size: 11px; color: @uuob_text3; }}
+         .gutter {{ padding: 6px 8px 0 0; font-size: 12px; color: @uuob_text3; }}
          .ad-pill {{ padding: 3px 8px; min-height: 15px; border-radius: 6px; font-size: 12px; font-weight: 600; box-shadow: none; }}
          .tick {{ min-width: 7px; min-height: 7px; border-radius: 999px; border: 1.5px solid @uuob_text3; }}
          .task {{ background: @uuob_surface2; color: @uuob_text2; }}
@@ -610,12 +605,8 @@ fn style() {
          button.num {{ min-width: 30px; min-height: 30px; padding: 0; border-radius: 999px; font-size: 15px; font-weight: 600; }}
          button.num.today {{ background: @uuob_red; color: white; }}
          button.mev, .mev {{ padding: 2px 6px; min-height: 0; border-radius: 6px; font-size: 12px; font-weight: 550; box-shadow: none; }}
-         .more {{ padding: 0 6px; font-size: 11px; color: @uuob_text2; }}
+         .more {{ padding: 0 6px; font-size: 12px; color: @uuob_text2; }}
          .dot {{ border-radius: 999px; min-width: 7px; min-height: 7px; }}
-         .swatch {{ min-width: 30px; min-height: 30px; padding: 0; border-radius: 999px; }}
-         .swatch.on {{ box-shadow: 0 0 0 3px @window_bg_color, 0 0 0 5px @window_fg_color; }}
-         .card-title {{ font-size: 22px; font-weight: 650; }}
-         .stack-label {{ font-size: 13px; color: @uuob_text2; font-weight: 500; }}
          .unit {{ color: @uuob_text2; }}
          textview.field {{ min-height: 90px; }}
          button.wday {{ min-width: 38px; min-height: 38px; padding: 0; border-radius: 999px; background: @uuob_surface2; color: @uuob_text2; font-weight: 650; box-shadow: none; }}
@@ -795,16 +786,29 @@ fn date_button(date: &str, on_pick: impl Fn(String) + 'static) -> gtk::MenuButto
     btn
 }
 
-/// A dialog with a header bar and scrolling content.
-fn dialog(title: &str, width: i32, content: &gtk::Box) -> (adw::Dialog, adw::HeaderBar) {
+/// A sheet in the kit's frame (its title and ✕ as every sheet has them), then
+/// `content` (a `form`), scrolling.
+fn dialog(title: &str, width: i32, content: &gtk::Box) -> (adw::Dialog, ()) {
     let d = adw::Dialog::builder().title(title).content_width(width).build();
-    let view = adw::ToolbarView::new();
-    let header = adw::HeaderBar::new();
-    view.add_top_bar(&header);
-    let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(720).child(content).build();
-    view.set_content(Some(&scroll));
-    d.set_child(Some(&view));
-    (d, header)
+    let col = uuob_kit_gtk::sheet_column();
+    let close = uuob_kit_gtk::icon_btn("close", 19, "Close (Esc)");
+    {
+        let d = d.clone();
+        close.connect_clicked(move |_| {
+            d.close();
+        });
+    }
+    col.append(&uuob_kit_gtk::sheet_head(&uuob_kit_gtk::sheet_title(title), &[], Some(&close)));
+    // The column has the sheet's 22 already.
+    content.set_margin_start(0);
+    content.set_margin_end(0);
+    content.set_margin_bottom(0);
+    content.set_margin_top(6);
+    col.append(content);
+    let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(720).child(&col).build();
+    d.set_child(Some(&scroll));
+    uuob_kit_gtk::no_ring_on_open(&d);
+    (d, ())
 }
 
 /// What kind of event it is, as classes for a quiet shade: repeating,
@@ -818,11 +822,12 @@ fn kind_class(w: &impl IsA<gtk::Widget>, e: &Value) {
 }
 
 fn form() -> gtk::Box {
-    gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(20).margin_end(20).margin_bottom(20).build()
+    gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_start(22).margin_end(22).margin_bottom(22).build()
 }
 
 fn icon_button(icon: &str, text: &str) -> gtk::Button {
-    let b = uuob_kit_gtk::btn(text, Some(icon), &["ghost"]);
+    // Its icon on the sheet's text edge (the kit's `edge-start`).
+    let b = uuob_kit_gtk::btn(text, Some(icon), &["ghost", "edge-start"]);
     b.set_halign(gtk::Align::Start);
     b
 }
@@ -918,7 +923,7 @@ impl Calendar {
         let mut checks = Vec::new();
         clear(&w.cals);
         for c in cals {
-            let row = gtk::Box::builder().spacing(12).css_classes(["cal-row"]).build();
+            let row = gtk::Box::builder().spacing(8).css_classes(["cal-row"]).build();
             let check = gtk::CheckButton::builder().active(c["hidden"] != json!(true)).css_classes([format!("uuob-check-{}", s(&c, "color"))]).build();
             let id = s(&c, "id").to_string();
             let (tx, syncing) = (sender.clone(), self.cal_syncing.clone());
@@ -1278,7 +1283,9 @@ impl Calendar {
             col.append(&ex);
         }
         if c["hasNotes"] == json!(true) {
-            col.append(&linked(&c["notes"], &[]));
+            let notes = uuob_kit_gtk::icon_row(Some("notes"), &linked(&c["notes"], &[]));
+            notes.add_css_class("last");
+            col.append(&notes);
         }
         if c["hasJoining"] == json!(true) {
             let ex = gtk::Expander::builder().label("Joining details").build();
@@ -1325,13 +1332,15 @@ impl Calendar {
         // As on the card: the title big and without a box, the calendar under it, then rows with icons.
         let col = form();
         col.set_spacing(0);
-        col.set_margin_top(22);
-        // The kit's editor frame: the title and ✕ on one line, no header bar.
+        // The kit's editor frame (as `edit_sheet`): the title and ✕ on one line, no header bar.
+        col.set_margin_top(uuob_kit_gtk::SHEET_TOP - 3);
         let d = adw::Dialog::builder().content_width(460).build();
         let head = gtk::Box::builder().spacing(4).build();
         let title = gtk::Entry::builder().placeholder_text("New event").text(s(&ed.borrow(), "title")).hexpand(true).css_classes(["sheet-title-edit"]).build();
         head.append(&title);
         let close = uuob_kit_gtk::icon_btn("close", 19, "Cancel (Esc)");
+        close.add_css_class("edge-end");
+        close.set_margin_top(2);
         {
             let d = d.clone();
             close.connect_clicked(move |_| {
@@ -1563,11 +1572,9 @@ impl Calendar {
         col.append(&notes_row);
         let is_new = ed.borrow()["id"].as_str().is_none_or(str::is_empty);
         d.set_child(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(720).child(&col).build()));
-        let actions = gtk::Box::builder().spacing(10).margin_top(18).build();
-        let left = uuob_kit_gtk::btn(if is_new { "Cancel" } else { "Delete" }, None, &[]);
-        if !is_new {
-            left.add_css_class("danger");
-        }
+        // The kit's form actions: Delete alone on the left, Cancel then the primary on the right.
+        let delete = (!is_new).then(|| uuob_kit_gtk::btn("Delete", None, &["danger"]));
+        let cancel = uuob_kit_gtk::btn("Cancel", None, &[]);
         let save = uuob_kit_gtk::btn(if is_new { "Add" } else { "Save" }, None, &["primary"]);
         let collect = {
             let (ed, title, place, notes) = (ed.clone(), title.clone(), place.clone(), notes.clone());
@@ -1580,13 +1587,17 @@ impl Calendar {
                 e
             })
         };
-        {
+        if let Some(delete) = &delete {
             let (tx, dd, collect) = (sender.clone(), d.clone(), collect.clone());
-            left.connect_clicked(move |_| {
+            delete.connect_clicked(move |_| {
                 dd.close();
-                if !is_new {
-                    tx.input(Msg::Delete(collect(), None));
-                }
+                tx.input(Msg::Delete(collect(), None));
+            });
+        }
+        {
+            let dd = d.clone();
+            cancel.connect_clicked(move |_| {
+                dd.close();
             });
         }
         {
@@ -1601,10 +1612,7 @@ impl Calendar {
                 tx.input(Msg::Save(collect(), None));
             });
         }
-        actions.append(&left);
-        actions.append(&gtk::Box::builder().hexpand(true).build());
-        actions.append(&save);
-        col.append(&actions);
+        col.append(&uuob_kit_gtk::sheet_actions(delete.as_ref(), Some(&cancel), &save));
         // Ctrl+Enter saves from anywhere in the editor.
         let keys = gtk::ShortcutController::new();
         {
@@ -1648,26 +1656,15 @@ impl Calendar {
         let name = gtk::Entry::builder().placeholder_text("Name, e.g. Work").text(s(&c, "name")).visible(!shared).css_classes(["field"]).build();
         col.append(&name);
         let color = Rc::new(RefCell::new(s(&c, "color").to_string()));
-        let sw = gtk::Box::builder().spacing(12).halign(gtk::Align::Center).visible(!shared).build();
-        let buttons: Rc<RefCell<Vec<(&str, gtk::Button)>>> = Rc::new(RefCell::new(vec![]));
-        for k in uuob_kit_gtk::COLORS {
-            let b = gtk::Button::builder().tooltip_text(k).css_classes(["swatch", &format!("uuob-c-{k}")]).build();
-            if *color.borrow() == k {
-                b.add_css_class("on");
-            }
-            let (color, all) = (color.clone(), buttons.clone());
-            b.connect_clicked(move |_| {
-                *color.borrow_mut() = k.to_string();
-                for (kk, bb) in all.borrow().iter() {
-                    if *kk == k { bb.add_css_class("on") } else { bb.remove_css_class("on") }
-                }
-            });
-            sw.append(&b);
-            buttons.borrow_mut().push((k, b));
-        }
+        let sw = {
+            let (selected, color) = (color.borrow().clone(), color.clone());
+            uuob_kit_gtk::color_swatches(&selected, move |k| *color.borrow_mut() = k.to_string())
+        };
+        sw.set_halign(gtk::Align::Center);
+        sw.set_visible(!shared);
         col.append(&sw);
         let title = if shared { s(&c, "name").to_string() } else if id.is_some() { "Edit calendar".into() } else { "New calendar".into() };
-        let (d, _) = dialog(&title, 400, &col);
+        let (d, _) = dialog(&title, 460, &col);
         if c["subscribed"] == json!(true) {
             let subs = arr(&self.data["subs"]);
             let sub = subs.iter().find(|x| x["id"] == c["id"]);
@@ -1701,23 +1698,27 @@ impl Calendar {
             });
             col.append(&b);
         }
-        let actions = gtk::Box::builder().spacing(10).homogeneous(true).margin_top(6).build();
-        let left_label = if shared { "Leave calendar" } else if id.is_some() && c["main"] != json!(true) { "Delete" } else { "Cancel" };
-        let deletes = left_label != "Cancel";
-        let left = uuob_kit_gtk::btn(left_label, None, &["lg"]);
-        if deletes {
-            left.add_css_class("danger");
-        }
-        {
+        // The kit's form buttons: Delete (or Leave) alone on the left, Cancel and Save on the right.
+        let left_label = if shared { "Leave calendar" } else if id.is_some() && c["main"] != json!(true) { "Delete" } else { "" };
+        let delete = (!left_label.is_empty()).then(|| {
+            let b = uuob_kit_gtk::btn(left_label, None, &["danger"]);
             let (tx, dd, id, sub) = (sender.clone(), d.clone(), id.clone(), c["subscribed"] == json!(true));
-            left.connect_clicked(move |_| {
+            b.connect_clicked(move |_| {
                 dd.close();
-                if let (true, Some(id)) = (deletes, &id) {
+                if let Some(id) = &id {
                     tx.input(Msg::DeleteCal(id.clone(), sub));
                 }
             });
+            b
+        });
+        let cancel = uuob_kit_gtk::btn("Cancel", None, &[]);
+        {
+            let dd = d.clone();
+            cancel.connect_clicked(move |_| {
+                dd.close();
+            });
         }
-        let save = uuob_kit_gtk::btn(if shared { "Done" } else { "Save" }, None, &["lg", "primary"]);
+        let save = uuob_kit_gtk::btn(if shared { "Done" } else { "Save" }, None, &["primary"]);
         {
             let (tx, dd, name, color, c) = (sender.clone(), d.clone(), name.clone(), color.clone(), c.clone());
             save.connect_clicked(move |_| {
@@ -1730,8 +1731,9 @@ impl Calendar {
                 }
             });
         }
-        actions.append(&left);
-        actions.append(&save);
+        let actions = uuob_kit_gtk::sheet_actions(delete.as_ref(), Some(&cancel), &save);
+        // 18 above in all, with the form's 12.
+        actions.set_margin_top(6);
         col.append(&actions);
         // Enter saves, as the web form did.
         {
@@ -1748,14 +1750,24 @@ impl Calendar {
         let name = gtk::Entry::builder().placeholder_text("Name (optional)").css_classes(["field"]).build();
         col.append(&url);
         col.append(&name);
-        let go = uuob_kit_gtk::btn("Subscribe", None, &["lg", "primary"]);
-        col.append(&go);
+        let go = uuob_kit_gtk::btn("Subscribe", None, &["primary"]);
+        let cancel = uuob_kit_gtk::btn("Cancel", None, &[]);
+        // The kit's form buttons, 18 above in all with the form's 12.
+        let actions = uuob_kit_gtk::sheet_actions(None, Some(&cancel), &go);
+        actions.set_margin_top(6);
+        col.append(&actions);
         // Enter subscribes, as the web form did.
         for e in [&url, &name] {
             let go = go.clone();
             e.connect_activate(move |_| go.emit_clicked());
         }
-        let (d, _) = dialog("Subscribe to a link", 420, &col);
+        let (d, _) = dialog("Subscribe to a link", 460, &col);
+        {
+            let dd = d.clone();
+            cancel.connect_clicked(move |_| {
+                dd.close();
+            });
+        }
         let (tx, dd) = (sender.clone(), d.clone());
         go.connect_clicked(move |_| {
             let u = url.text().to_string();
@@ -1792,10 +1804,19 @@ impl Calendar {
             }
             col.append(&row);
         }
-        let go = uuob_kit_gtk::btn("Import", None, &["lg", "primary"]);
+        let go = uuob_kit_gtk::btn("Import", None, &["primary"]);
+        let cancel = uuob_kit_gtk::btn("Cancel", None, &[]);
         go.set_sensitive(items.iter().any(|i| i["error"].is_null()));
-        col.append(&go);
-        let (d, _) = dialog("Import", 420, &col);
+        let actions = uuob_kit_gtk::sheet_actions(None, Some(&cancel), &go);
+        actions.set_margin_top(6);
+        col.append(&actions);
+        let (d, _) = dialog("Import", 460, &col);
+        {
+            let dd = d.clone();
+            cancel.connect_clicked(move |_| {
+                dd.close();
+            });
+        }
         let (tx, dd) = (sender.clone(), d.clone());
         go.connect_clicked(move |_| {
             dd.close();
@@ -1877,7 +1898,6 @@ impl relm4::Component for Calendar {
 
         // The sidebar: calendars, other apps, Settings.
         let cals = gtk::ListBox::builder().css_classes(["navigation-sidebar"]).selection_mode(gtk::SelectionMode::None).build();
-        let add = gtk::MenuButton::builder().child(&uuob_kit_gtk::icon("plus", 18, 2.2, "accent")).css_classes(["icon-btn", "add-cal"]).tooltip_text("Add a calendar").valign(gtk::Align::Center).build();
         // `.menu`: a small card of three, each with a blue icon.
         let items = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["web-menu"]).build();
         let pop = gtk::Popover::builder().child(&items).has_arrow(false).css_classes(["web-menu-pop"]).build();
@@ -1897,37 +1917,32 @@ impl relm4::Component for Calendar {
             });
             items.append(&b);
         }
-        add.set_popover(Some(&pop));
-        let head = gtk::Box::builder().spacing(6).css_classes(["side-label"]).build();
+        // The kit's sidebar add row, at the end of the calendars, opens the three.
+        let add = uuob_kit_gtk::sidebar_add_row("Add calendar…", Some(&pop));
+        // 10 down, so the label centres on the page's title row (P19).
+        let head = gtk::Box::builder().spacing(6).margin_top(10).css_classes(["side-label"]).build();
         head.append(&gtk::Label::builder().label("CALENDARS").xalign(0.0).hexpand(true).css_classes(["section-label"]).build());
-        head.append(&add);
         let tasks_check = gtk::CheckButton::builder().label("Tasks with dates").css_classes(["cal-row", "tasks-check"]).build();
         let tx = sender.clone();
         tasks_check.connect_toggled(move |_| tx.input(Msg::ToggleTasks));
         // Settings goes on the toggle's line at the sidebar's foot (the kit's footer).
-        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", 19, 1.75, "text2").upcast_ref()), "Settings", None, false);
+        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", 20, 1.75, "text2").upcast_ref()), "Settings", None, false);
         let tx = sender.clone();
         settings.connect_clicked(move |_| tx.input(Msg::Settings));
-        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).css_classes(["side-col"]).build();
+        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
         side.append(&head);
         side.append(&cals);
+        side.append(&add);
         side.append(&gtk::Label::builder().label("FROM OTHER APPS").xalign(0.0).css_classes(["section-label", "side-label", "other-apps"]).build());
         side.append(&tasks_check);
-        let side_view = adw::ToolbarView::new();
-        // The window's buttons once, on the calendar's side.
-        let sh = adw::HeaderBar::builder().show_title(false).show_end_title_buttons(false).build();
-        sh.pack_start(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
-        side_view.add_top_bar(&sh);
-        side_view.set_content(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&side).build()));
-        // The folded sidebar: a + for a new calendar, each calendar as its colour, tasks, Settings.
-        let rail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).margin_top(12).build();
+        // The folded sidebar: each calendar as its colour, a + for a new calendar, tasks, Settings.
+        let rail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         let rail_add = uuob_kit_gtk::rail_icon("plus", "New calendar", false);
         let tx = sender.clone();
         rail_add.connect_clicked(move |_| tx.input(Msg::CalSheet(None)));
-        rail.append(&rail_add);
-        rail.append(&gtk::Separator::builder().margin_start(18).margin_end(18).margin_top(4).margin_bottom(4).build());
         let rail_cals = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
         rail.append(&rail_cals);
+        rail.append(&rail_add);
         let rail_tasks = uuob_kit_gtk::rail_icon("tasks", "Tasks with dates", false);
         let tx = sender.clone();
         rail_tasks.connect_clicked(move |_| tx.input(Msg::ToggleTasks));
@@ -1937,7 +1952,7 @@ impl relm4::Component for Calendar {
         rail_settings.connect_clicked(move |_| tx.input(Msg::Settings));
 
         // The main part: the header, then the week or the month.
-        let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["large-title"]).build();
+        let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["toolbar-title"]).build();
         let title_marks: Rc<RefCell<(String, String)>> = Rc::default();
         let title_dated = Rc::new(Cell::new(false));
         {
@@ -1968,7 +1983,7 @@ impl relm4::Component for Calendar {
         let today = uuob_kit_gtk::btn("Today", None, &["sm"]);
         today.set_valign(gtk::Align::Center);
         let next = uuob_kit_gtk::icon_btn("right", 22, "Next");
-        let newb = gtk::Button::builder().child(&uuob_kit_gtk::icon("plus", 20, 2.2, "#ffffff")).css_classes(["btn", "primary", "new"]).valign(gtk::Align::Center).tooltip_text("New event").build();
+        let newb = uuob_kit_gtk::plus_button("New event");
         for (b, which) in [(&prev, 0), (&today, 1), (&next, 2), (&newb, 3)] {
             let tx = sender.clone();
             b.connect_clicked(move |_| {
@@ -1987,8 +2002,12 @@ impl relm4::Component for Calendar {
         let header = adw::HeaderBar::builder().show_title(false).show_start_title_buttons(false).build();
         // One row on computers; on phones the title and + first, the views and dates below
         // (the breakpoint further down moves them, as the web version's header wraps).
-        let top = gtk::Grid::builder().column_spacing(14).row_spacing(8).css_classes(["cal-header"]).build();
-        top.attach(&title, 0, 0, 1, 1);
+        let top = gtk::Grid::builder().column_spacing(14).row_spacing(8).css_classes(["cal-header", "page-toolbar"]).build();
+        // At the row's top, where every app's title is. In a box: a label straight in the grid
+        // sizes the row by its baseline (48, not the title's 40) and the buttons sat 4 low.
+        let title_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Start).build();
+        title_box.append(&title);
+        top.attach(&title_box, 0, 0, 1, 1);
         top.attach(&switch, 1, 0, 1, 1);
         top.attach(&nav, 2, 0, 1, 1);
         newb.set_halign(gtk::Align::End);
@@ -2019,16 +2038,21 @@ impl relm4::Component for Calendar {
         main_col.append(&toast);
         let main_view = adw::ToolbarView::new();
         main_view.add_top_bar(&header);
-        main_view.set_content(Some(&main_col));
+        // The kit's page column (its sides and title), with no room under it: the grid runs to the bottom.
+        let page = uuob_kit_gtk::page_column(100_000, &main_col);
+        page.add_css_class("cal-page");
+        main_view.set_content(Some(&page));
         // The calendars on the left (a rail of their colours when folded or narrow), the calendar on the right.
-        let scaffold = uuob_kit_gtk::SidebarScaffold::new("calendar", &side_view, &rail, &main_view);
+        // The window's buttons once, on the calendar's side; the sidebar's header has Update.
+        let scaffold = uuob_kit_gtk::SidebarScaffold::new("calendar", &side, &rail, &main_view);
+        scaffold.set_header(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
         scaffold.set_footer(&settings);
         scaffold.set_rail_footer(&rail_settings);
         // Narrow windows: the phones' own switch and a header on two rows.
         let narrow_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("condition"));
         if let Some(lm) = top.layout_manager() {
             let at = |w: &gtk::Widget, prop: &str, v: i32| narrow_bp.add_setter(&lm.layout_child(w), prop, Some(&v.to_value()));
-            at(title.upcast_ref(), "column-span", 3);
+            at(title_box.upcast_ref(), "column-span", 3);
             at(switch.upcast_ref(), "row", 1);
             at(switch.upcast_ref(), "column", 0);
             at(nav.upcast_ref(), "row", 1);
@@ -2037,7 +2061,6 @@ impl relm4::Component for Calendar {
         }
         narrow_bp.add_setter(&switch, "halign", Some(&gtk::Align::Start.to_value()));
         narrow_bp.add_setter(&nav, "halign", Some(&gtk::Align::End.to_value()));
-        narrow_bp.add_setter(&title, "css-classes", Some(&["large-title", "narrow-title"].to_value()));
         narrow_bp.add_setter(&main_col, "css-classes", Some(&["cal-main", "narrow"].to_value()));
         let tx = sender.clone();
         narrow_bp.connect_apply(move |_| tx.input(Msg::Show("narrow".into())));
@@ -2386,12 +2409,12 @@ impl relm4::Component for Calendar {
                 return;
             }
             Msg::Note(text) => {
-                w.toast.add_toast(adw::Toast::new(&text));
+                w.toast.add_toast(uuob_kit_gtk::toast(&text));
                 return;
             }
             Msg::RefreshNow(id) => {
                 let Some(sub) = arr(&self.data["subs"]).into_iter().find(|x| s(x, "id") == id) else { return };
-                w.toast.add_toast(adw::Toast::new("Updating…"));
+                w.toast.add_toast(uuob_kit_gtk::toast("Updating…"));
                 let events = arr(&self.data["events"]);
                 let mut emails = self.emails();
                 let url = s(&sub, "url").to_string();
@@ -2409,7 +2432,7 @@ impl relm4::Component for Calendar {
                 if url.is_empty() {
                     return self.show_subscribe(root, &sender);
                 }
-                w.toast.add_toast(adw::Toast::new("Reading the link…"));
+                w.toast.add_toast(uuob_kit_gtk::toast("Reading the link…"));
                 let n = arr(&self.screen["calendars"]).len();
                 let mut emails = self.emails();
                 let tx = sender.clone();
@@ -2448,7 +2471,7 @@ impl relm4::Component for Calendar {
             }
             Msg::ImportPick(items) => return self.show_import(items, root, &sender),
             Msg::ImportRun(items) => {
-                w.toast.add_toast(adw::Toast::new("Importing…"));
+                w.toast.add_toast(uuob_kit_gtk::toast("Importing…"));
                 let n = arr(&self.screen["calendars"]).len();
                 let mut emails = self.emails();
                 let tx = sender.clone();
@@ -2581,11 +2604,11 @@ impl relm4::Component for Calendar {
                 return;
             }
             Cmd::Error(e) => {
-                w.toast.add_toast(adw::Toast::new(&e));
+                w.toast.add_toast(uuob_kit_gtk::warning_toast(&e));
                 return;
             }
             Cmd::SubResult(r) => {
-                w.toast.add_toast(adw::Toast::new(&r.map(|_| "Subscribed.".to_string()).unwrap_or_else(|e| e)));
+                w.toast.add_toast(uuob_kit_gtk::toast(&r.map(|_| "Subscribed.".to_string()).unwrap_or_else(|e| e)));
                 return;
             }
             Cmd::ImportResult(r) => {

@@ -132,6 +132,14 @@ import app.uuob.calendar.core.refresh as refreshLink
 import app.uuob.client.friendlyDate
 import app.uuob.client.today
 import app.uuob.kit.LocalDrawerMode
+import app.uuob.kit.ColorSwatches
+import app.uuob.kit.DateField
+import app.uuob.kit.Narrow
+import app.uuob.kit.PlusButton
+import app.uuob.kit.Select
+import app.uuob.kit.SheetTitle
+import app.uuob.kit.Toast
+import app.uuob.kit.pageFrame
 import app.uuob.kit.Btn
 import app.uuob.kit.BtnKind
 import app.uuob.kit.Check
@@ -144,6 +152,7 @@ import app.uuob.kit.RailIcon
 import app.uuob.kit.Shortcuts
 import app.uuob.kit.ShortcutsHost
 import app.uuob.kit.SidebarScaffold
+import app.uuob.kit.SettingsFoot
 import app.uuob.kit.ProvideText
 import app.uuob.kit.WebSwitch
 import app.uuob.kit.SidebarRow
@@ -153,6 +162,11 @@ import app.uuob.kit.WebSheet
 import app.uuob.kit.Colors
 import app.uuob.kit.Icon24
 import app.uuob.kit.IconBtn
+import app.uuob.kit.Edge
+import app.uuob.kit.SidebarAdd
+import app.uuob.kit.ConfirmActions
+import app.uuob.kit.FormActions
+import app.uuob.kit.inkShift
 import app.uuob.kit.Pill
 import app.uuob.kit.SectionLabel
 import app.uuob.kit.Segmented
@@ -584,13 +598,15 @@ fun CalendarScreen(model: CalendarModel) {
   SidebarScaffold(model.calsOpen, { model.calsOpen = it }, sidebar = {
     Sidebar(model, s, files, Modifier.weight(1f))
   }, rail = { CalendarRail(model, s) }, footer = {
-    SidebarRow("Settings", onClick = { model.calsOpen = false; model.settingsOpen = true }, leading = { Icon24("settings", size = 19.dp, tint = Tokens.text2) })
+    SettingsFoot { model.settingsOpen = true }
   }) {
   BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     val wide = maxWidth >= 720.dp
+    val narrow = maxWidth < Narrow
     LaunchedEffect(wide) { model.narrow = !wide }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(start = if (wide) 28.dp else 12.dp, end = if (wide) 28.dp else 12.dp, top = if (wide) 26.dp else 12.dp)) {
-      Header(model, s, wide, phone = LocalDrawerMode.current)
+    // The calendar fills the page down to its foot: no room under it.
+    Column(Modifier.fillMaxSize().safeDrawingPadding().pageFrame(narrow, bottom = 0.dp)) {
+      Header(model, s, wide, narrow, phone = LocalDrawerMode.current)
       when (s.optString("view")) {
         "month" -> MonthView(model, s, wide)
         "year" -> YearView(model, s, wide)
@@ -598,11 +614,7 @@ fun CalendarScreen(model: CalendarModel) {
       }
     }
     if (model.note.isNotEmpty() || model.busy.isNotEmpty()) {
-      Text(
-        model.busy.ifEmpty { model.note }, textAlign = TextAlign.Center, fontSize = 15.sp,
-        modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(20.dp).shadow(8.dp, Pill.shape).clip(Pill.shape)
-          .background(MaterialTheme.colorScheme.surface).clickable { model.note = "" }.padding(horizontal = 18.dp, vertical = 10.dp),
-      )
+      Toast(model.busy.ifEmpty { model.note }, Modifier.align(Alignment.BottomCenter).safeDrawingPadding()) { model.note = "" }
       LaunchedEffect(model.note) { if (model.note.isNotEmpty()) { delay(4000); model.note = "" } }
     }
   }
@@ -616,7 +628,7 @@ fun CalendarScreen(model: CalendarModel) {
   model.importItems?.let { ImportSheet(model, it) }
   model.importResult?.let { r ->
     WebSheet({ model.importResult = null }) {
-      Text("Import", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+      SheetTitle("Import")
       Text(importText(r), color = Tokens.text2, modifier = Modifier.padding(top = 10.dp))
       Btn("Done", { model.importResult = null }, Modifier.fillMaxWidth().padding(top = 18.dp), kind = BtnKind.Primary, lg = true)
     }
@@ -629,9 +641,9 @@ private fun importText(r: JSONObject): String {
   val b = StringBuilder("Imported $n ${if (n == 1) "event" else "events"}.")
   r.text("error")?.let { b.append(" $it Importing the file again picks up where it stopped.") }
   val u = r.optInt("unreadable")
-  if (u > 0) b.append("\n\n$u ${if (u == 1) "event repeats" else "events repeat"} in a way this calendar can't show yet; they appear only the first time.")
+  if (u > 0) b.append("\n\n$u ${if (u == 1) "event repeats" else "events repeat"} in a way this calendar can’t show yet; they appear only the first time.")
   val z = r.strs("zones")
-  if (z.isNotEmpty()) b.append("\n\nTimes in ${z.joinToString(", ")} were read in the calendar's own time zone.")
+  if (z.isNotEmpty()) b.append("\n\nTimes in ${z.joinToString(", ")} were read in the calendar’s own time zone.")
   b.append("\n\nImporting the same file again updates these events instead of adding them twice.")
   return b.toString()
 }
@@ -679,36 +691,30 @@ private fun calendarShortcuts(model: CalendarModel, files: () -> Unit) = Shortcu
 
 @Composable
 private fun Sidebar(model: CalendarModel, s: JSONObject, files: () -> Unit, modifier: Modifier) {
-  var menu by remember { mutableStateOf(false) }
   Column(modifier.verticalScroll(rememberScrollState())) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp)) {
-      SectionLabel("Calendars", Modifier.weight(1f))
-      Box {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(if (menu) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f) else Color.Transparent).clickable { menu = !menu }, contentAlignment = Alignment.Center) {
-          Icon24("plus", size = 18.dp, stroke = 2.2f, tint = MaterialTheme.colorScheme.primary)
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(14.dp), containerColor = Tokens.surface2, modifier = Modifier.width(220.dp).padding(horizontal = 6.dp)) {
-          MenuItem("plus", "New calendar") {
-            menu = false; model.calsOpen = false
-            val n = s.arr("calendars").size
-            model.calSheet = JSONObject().put("name", "").put("color", COLORS[(n + 1) % COLORS.size])
-          }
-          MenuItem("download", "Import a file") { menu = false; files() }
-          MenuItem("link", "Subscribe to a link") { menu = false; model.calsOpen = false; model.subscribing = true }
-        }
-      }
-    }
+    // Its middle on the title row's, as a sidebar's first row (P19).
+    SectionLabel("Calendars", Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
     for (c in s.arr("calendars")) {
-      Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      // 40 tall, like every sidebar row (the kit's SidebarRow, SidebarAdd): the 28 edit button and 6 above and below.
+      Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Check(!c.optBoolean("hidden"), Colors.of(c.optString("color")), { model.toggleCal(c.optString("id")) })
         Text(c.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (c.optBoolean("subscribed")) Icon24("link", size = 15.dp, tint = Tokens.text3)
         if (c.optBoolean("shared")) Icon24("people", size = 15.dp, tint = Tokens.text3)
-        Box(Modifier.size(28.dp).clip(CircleShape).clickable { model.calsOpen = false; model.calSheet = c }, contentAlignment = Alignment.Center) { Icon24("edit", size = 15.dp, tint = Tokens.text2) }
+        Box(Modifier.offset(x = inkShift("edit", 15.dp, 28.dp, Edge.End)).size(28.dp).clip(CircleShape).clickable { model.calsOpen = false; model.calSheet = c }, contentAlignment = Alignment.Center) { Icon24("edit", size = 15.dp, tint = Tokens.text2) }
       }
     }
-    SectionLabel("From other apps", Modifier.padding(start = 8.dp, top = 28.dp, bottom = 8.dp))
-    Row(Modifier.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    SidebarAdd("Add calendar…") { close ->
+      MenuItem("plus", "New calendar") {
+        close(); model.calsOpen = false
+        val n = s.arr("calendars").size
+        model.calSheet = JSONObject().put("name", "").put("color", COLORS[(n + 1) % COLORS.size])
+      }
+      MenuItem("download", "Import a file") { close(); files() }
+      MenuItem("link", "Subscribe to a link") { close(); model.calsOpen = false; model.subscribing = true }
+    }
+    SectionLabel("From other apps", Modifier.padding(start = 10.dp, top = 28.dp, bottom = 8.dp))
+    Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       Check(s.optBoolean("showTasks"), Tokens.text2, { model.toggleTasks() })
       Text("Tasks with dates", Modifier.weight(1f), fontWeight = FontWeight.Medium)
       if (!s.optBoolean("showTasks")) Icon24("lock", size = 14.dp, tint = Tokens.text3)
@@ -717,7 +723,7 @@ private fun Sidebar(model: CalendarModel, s: JSONObject, files: () -> Unit, modi
 }
 
 @Composable
-private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Boolean) {
+private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: Boolean, phone: Boolean) {
   val title = s.getJSONObject("title")
   // Held down, the title shows today's date in numbers until it's let go.
   var dated by remember { mutableStateOf(false) }
@@ -734,8 +740,8 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Bo
         }
       },
       mod.pointerInput(Unit) { detectTapGestures(onLongPress = { dated = true }, onPress = { tryAwaitRelease(); dated = false }) },
-      fontSize = if (wide) 34.sp else 28.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false,
-      autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 28.sp),
+      fontSize = if (narrow) 28.sp else 34.sp, letterSpacing = (-0.85).sp, maxLines = 1, softWrap = false,
+      autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = if (narrow) 28.sp else 34.sp),
     )
   }
   val vs = s.arr("views")
@@ -743,42 +749,36 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, phone: Bo
     Segmented(vs.map { it.optString("name") }, vs.indexOfFirst { it.optString("id") == s.optString("view") }, mod, compact = fill) { model.show(vs[it].optString("id")) }
   }
   val nav = @Composable {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    // 12 apart, so each round button keeps a full 48 to tap; the › glyph on the page edge.
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       IconBtn("left", { model.move(-1) }, description = "Previous")
-      // As tall as the view switch beside it on phones.
-      Box(Modifier.height(if (wide) 32.dp else 36.dp).clip(Pill.shape).background(Tokens.surface2).clickable { model.cursor = today() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-        Text("Today", fontSize = if (wide) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold)
-      }
-      IconBtn("right", { model.move(1) }, description = "Next")
+      Btn("Today", { model.cursor = today() }, small = true)
+      IconBtn("right", { model.move(1) }, description = "Next", edge = if (wide) Edge.None else Edge.End)
     }
   }
-  val new = @Composable {
-    Box(Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { model.newEventOn(null) }.semantics { contentDescription = "New event" }, contentAlignment = Alignment.Center) {
-      Icon24("plus", size = 20.dp, stroke = 2.2f, tint = Color.White)
-    }
-  }
+  val new = @Composable { PlusButton({ model.newEventOn(null) }, "New event") }
   if (wide) {
     Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
       titleText(Modifier.weight(1f)); switch(Modifier, false); nav(); new()
     }
   } else {
-    Column(Modifier.padding(bottom = 11.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
+    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
       // The controls on top: on phones the menu (the calendars' drawer), then a compact
       // switch (at most four views), and the + at the row's end.
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.offset(x = if (phone) (-7).dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-          if (phone) IconBtn("menu", { model.calsOpen = true }, description = "Calendars")
-          switch(Modifier, true)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+          if (phone) IconBtn("menu", { model.calsOpen = true }, description = "Calendars", edge = Edge.Start)
+          // Follows the menu's glyph onto the edge, as the kit's toolbar title does.
+          switch(if (phone) Modifier.offset(x = inkShift("menu", 22.dp, 36.dp, Edge.Start)) else Modifier, true)
         }
         Spacer(Modifier.weight(1f))
         new()
       }
       // Then the title, with ‹ Today › at the row's end; a long month shrinks rather than
-      // running into it. The icons' own margins are pulled in, so the menu lines up with
-      // the title under it and the › with the + above it.
+      // running into it. The kit puts the menu's and ›'s glyphs on the page edge.
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         titleText(Modifier.weight(1f))
-        Box(Modifier.offset(x = 7.dp)) { nav() }
+        nav()
       }
     }
   }
@@ -852,7 +852,7 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
       }
     }
   }
-  Box(Modifier.fillMaxWidth().height(1.dp).background(Tokens.line.copy(alpha = 0.14f / 0.08f * Tokens.line.alpha)))
+  Box(Modifier.fillMaxWidth().height(1.dp).background(Tokens.line.copy(alpha = 0.14f / 0.11f * Tokens.line.alpha)))
   Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
     Column(Modifier.width(gutter)) {
       for (h in 0 until 24) Box(Modifier.height(HOUR).fillMaxWidth()) {
@@ -1161,27 +1161,6 @@ private fun MonthView(model: CalendarModel, s: JSONObject, wide: Boolean) {
   }
 }
 
-/** A `<select>`: the choice in a field, a menu to change it. */
-@Composable
-private fun Select(options: List<Pair<String, String>>, current: String, modifier: Modifier = Modifier, plain: Boolean = false, small: Boolean = false, onPick: (String) -> Unit) {
-  var menu by remember { mutableStateOf(false) }
-  Box(modifier) {
-    Row(
-      // Plain (in a row): only as wide as its text, so the row's name keeps its room.
-      (if (plain) Modifier else Modifier.fillMaxWidth().height(46.dp).clip(Tokens.field).background(Tokens.surface2).border(1.dp, Tokens.line, Tokens.field).padding(horizontal = 14.dp))
-        .clickable { menu = true },
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(options.firstOrNull { it.first == current }?.second ?: current, Modifier.weight(1f, fill = !plain), fontSize = if (small) 13.sp else 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Spacer(Modifier.width(6.dp))
-      Icon24("chevron", Modifier.rotate(90f), size = 16.dp, tint = Tokens.text2)
-    }
-    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(14.dp), containerColor = Tokens.surface2) {
-      options.forEach { (v, l) -> DropdownMenuItem(text = { Text(l, fontSize = 15.sp, fontWeight = if (v == current) FontWeight.SemiBold else FontWeight.Normal) }, onClick = { menu = false; onPick(v) }) }
-    }
-  }
-}
-
 /** The alert picker: the usual times, or Custom…: a time before the event as hours and minutes ("15:00", "0:30", up to 168:00). */
 @Composable
 private fun AlertPick(options: List<JSONObject>, current: String, plain: Boolean = false, onPick: (String) -> Unit) {
@@ -1197,8 +1176,8 @@ private fun AlertPick(options: List<JSONObject>, current: String, plain: Boolean
     var h by remember { mutableStateOf(((m % 1440) / 60).toInt()) }
     // Minutes in steps of 5, rounded up: an alert typed on the Mac as 3 minutes opens at 5.
     var mi by remember { mutableStateOf((((m % 60) + 4) / 5 * 5).toInt().coerceAtMost(55)) }
-    WebSheet({ custom = false }, padding = 22.dp) {
-      Text("Alert", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+    WebSheet({ custom = false }) {
+      SheetTitle("Alert")
       Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         NumberWheel((0..7).toList(), d, "days", { d = it }, Modifier.weight(1f))
         NumberWheel((0..23).toList(), h, "hours", { h = it }, Modifier.weight(1f))
@@ -1211,18 +1190,6 @@ private fun AlertPick(options: List<JSONObject>, current: String, plain: Boolean
   }
 }
 
-/** `.row` on the card: an icon, a line of text, a line below. */
-@Composable
-private fun CardRow(icon: String, modifier: Modifier = Modifier, color: Color? = null, last: Boolean = false, content: @Composable RowScope.() -> Unit) {
-  Column(modifier) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 2.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Icon24(icon, size = 20.dp, stroke = 1.8f, tint = color ?: Tokens.text2)
-      content()
-    }
-    if (!last) Box(Modifier.fillMaxWidth().height(1.dp).background(Tokens.line))
-  }
-}
-
 /** A task with a date: where it comes from, when, its notes. It is changed in its own app. */
 @Composable
 private fun TaskCard(model: CalendarModel, c: JSONObject) {
@@ -1230,15 +1197,11 @@ private fun TaskCard(model: CalendarModel, c: JSONObject) {
   val from = c.optString("from")
   val open = remember(from) { ctx.packageManager.getLaunchIntentForPackage("app.uuob.${c.optString("app")}") }
   DetailSheet(c.optString("title"), { model.card = null }) {
-    Text(c.optString("when"), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
     Spacer(Modifier.height(6.dp))
-    CardRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 15.sp, modifier = Modifier.weight(1f)) }
+    IconRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 15.sp, modifier = Modifier.weight(1f)) }
     if (c.optBoolean("hasNotes")) LinkedText(c.arr("notes"), Modifier.padding(top = 14.dp))
-    if (open != null) Row(
-      Modifier.fillMaxWidth().padding(top = 18.dp).height(46.dp).clip(RoundedCornerShape(14.dp)).background(Tokens.surface2)
-        .clickable { model.card = null; ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-    ) { Text("Open in $from", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) }
+    if (open != null) Btn("Open in $from", { model.card = null; ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth().padding(top = 18.dp), lg = true)
   }
 }
 
@@ -1252,26 +1215,23 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
   DetailSheet(c.optString("title"), { model.card = null }, actions = {
     if (c.optBoolean("canEdit")) IconBtn("edit", { model.edit(c.getJSONObject("event").optString("key")) }, size = 19.dp, description = "Edit")
   }) {
-    Text(c.optString("when"), fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
     c.text("repeat")?.let { Text(it, fontSize = 13.sp, color = Tokens.text2, modifier = Modifier.padding(top = 2.dp)) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
       Box(Modifier.size(9.dp).clip(CircleShape).background(Colors.of(c.optString("color")))); Spacer(Modifier.width(7.dp))
       Text(c.optString("calendar"), fontSize = 13.sp, color = Tokens.text2)
     }
     c.optJSONObject("meeting")?.let { m ->
-      Row(
-        Modifier.fillMaxWidth().padding(top = 18.dp).height(50.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primary).clickable { runCatching { uri.openUri(m.optString("url")) } }.padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Icon24("video", size = 20.dp, stroke = 1.8f, tint = Color.White)
-        Text("Join ${m.optString("name")}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+      Btn({ runCatching { uri.openUri(m.optString("url")) } }, Modifier.fillMaxWidth().padding(top = 18.dp), kind = BtnKind.Primary, lg = true) {
+        Icon24("video", size = 20.dp, stroke = 1.8f)
+        Text("Join ${m.optString("name")}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(m.optString("host"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
       }
     }
     Spacer(Modifier.height(6.dp))
-    if (c.optString("place").isNotEmpty()) CardRow("place") { Text(c.optString("place"), fontSize = 15.sp, modifier = Modifier.weight(1f)) }
-    c.text("url")?.let { u -> CardRow("link", Modifier.clickable { runCatching { uri.openUri(u) } }, color = MaterialTheme.colorScheme.primary) { Text(c.optString("url_shown"), fontSize = 15.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f)) } }
-    if (c.optBoolean("timed")) CardRow("bell") {
+    if (c.optString("place").isNotEmpty()) IconRow("place") { Text(c.optString("place"), fontSize = 15.sp, modifier = Modifier.weight(1f)) }
+    c.text("url")?.let { u -> IconRow("link", Modifier.clickable { runCatching { uri.openUri(u) } }, tint = MaterialTheme.colorScheme.primary) { Text(c.optString("url_shown"), fontSize = 15.sp, color = Tokens.accentText, modifier = Modifier.weight(1f)) } }
+    if (c.optBoolean("timed")) IconRow("bell") {
       Box(Modifier.weight(1f)) {
         AlertPick(c.arr("alertOptions"), c.optString("alert"), plain = true) { v ->
           model.ownAlert(c.optString("answerKey"), v)
@@ -1281,7 +1241,7 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
     }
     val people = c.arr("people")
     if (people.isNotEmpty()) {
-      CardRow("people", Modifier.clickable { peopleOpen = !peopleOpen }, last = peopleOpen) {
+      IconRow("people", Modifier.clickable { peopleOpen = !peopleOpen }, last = peopleOpen) {
         Text(c.optString("peopleSummary"), fontSize = 15.sp, modifier = Modifier.weight(1f))
         Icon24("chevron", Modifier.rotate(if (peopleOpen) 90f else 0f), size = 16.dp, tint = Tokens.text3)
       }
@@ -1313,21 +1273,14 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
     if (c.optBoolean("asksAnswer")) {
       val opts = listOf("yes", "maybe", "no")
       val current = opts.indexOf(c.text("answer") ?: "")
-      Row(Modifier.fillMaxWidth().padding(top = 20.dp).clip(RoundedCornerShape(10.dp)).background(Tokens.surface2).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        listOf("Going", "Maybe", "No").forEachIndexed { i, label ->
-          val on = i == current
-          Box(Modifier.weight(1f).shadow(if (on) 1.5.dp else 0.dp, RoundedCornerShape(8.dp)).clip(RoundedCornerShape(8.dp)).background(if (on) MaterialTheme.colorScheme.surface else Color.Transparent).clickable { model.answer(c.optString("answerKey"), opts[i]) }.padding(vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (on) MaterialTheme.colorScheme.onSurface else Tokens.text2)
-          }
-        }
-      }
+      Segmented(listOf("Going", "Maybe", "No"), current, Modifier.fillMaxWidth().padding(top = 20.dp), fill = true) { model.answer(c.optString("answerKey"), opts[it]) }
     }
   }
 }
 
 @Composable
 private fun LinkedText(parts: List<JSONObject>, modifier: Modifier, small: Boolean = false) {
-  val link = MaterialTheme.colorScheme.primary
+  val link = Tokens.accentText
   val text = buildAnnotatedString {
     for (p in parts) {
       val href = p.text("href")
@@ -1335,38 +1288,6 @@ private fun LinkedText(parts: List<JSONObject>, modifier: Modifier, small: Boole
     }
   }
   Text(text, modifier, fontSize = if (small) 13.sp else 15.sp, lineHeight = if (small) 19.sp else 22.sp, color = if (small) Tokens.text2 else MaterialTheme.colorScheme.onSurface)
-}
-
-/** A date in a field, picked from a calendar. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DateField(value: String, modifier: Modifier = Modifier, plain: Boolean = false, onChange: (String) -> Unit) {
-  var picking by remember { mutableStateOf(false) }
-  if (plain) {
-    // In a row of the edit window: just the date, tapped to change it.
-    Text(friendlyDate(value), modifier.clip(RoundedCornerShape(8.dp)).clickable { picking = true }.padding(horizontal = 6.dp, vertical = 8.dp), fontSize = 15.sp, maxLines = 1)
-  } else Box(modifier.fillMaxWidth().height(46.dp).clip(Tokens.field).background(Tokens.surface2).border(1.dp, Tokens.line, Tokens.field).clickable { picking = true }.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
-    Text(friendlyDate(value), fontSize = 15.sp, maxLines = 1)
-  }
-  if (picking) {
-    val state = rememberDatePickerState(initialSelectedDateMillis = runCatching { LocalDate.parse(value).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull())
-    DatePickerDialog(
-      onDismissRequest = { picking = false },
-      confirmButton = { TextButton(onClick = { picking = false; state.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) } }) { Text("OK") } },
-      dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
-    ) { DatePicker(state) }
-  }
-}
-
-/** `.toggle`: a checkbox and its label. */
-@Composable
-private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
-  Row(Modifier.clickable { onChange(!on) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    Box(Modifier.size(20.dp).clip(RoundedCornerShape(5.dp)).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent).border(1.5.dp, if (on) MaterialTheme.colorScheme.primary else Tokens.text3, RoundedCornerShape(5.dp)), contentAlignment = Alignment.Center) {
-      if (on) Icon24("check", size = 16.dp, stroke = 2.6f, tint = Color.White)
-    }
-    Text(label, fontWeight = FontWeight.Medium)
-  }
 }
 
 @Composable
@@ -1385,8 +1306,8 @@ private fun EventSheet(model: CalendarModel, start: JSONObject) {
     ed.optString("title"), { set("title", it) }, placeholder = "New event", isNew = isNew,
     onCancel = { model.editor = null }, onSave = { model.save(ed, null) }, onDelete = { model.delete(ed, null) },
     dirty = ed.toString() != start.toString(),
+    underLead = { Box(Modifier.size(8.dp).clip(CircleShape).background(Colors.of(cal?.optString("color")))) },
     under = {
-      Box(Modifier.size(8.dp).clip(CircleShape).background(Colors.of(cal?.optString("color"))))
       ProvideText(Tokens.text2) { Select(cals.map { it.optString("id") to it.optString("name") }, ed.optString("calendar"), plain = true, small = true) { set("calendar", it) } }
     },
   ) {
@@ -1449,22 +1370,22 @@ private fun ScopeSheet(model: CalendarModel, ed: JSONObject, ask: String) {
   val verb = if (ask == "save") "Change" else "Delete"
   val delete = ask == "delete"
   WebSheet({ model.scopeAsk = null }) {
-    Text("$verb a repeating event", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+    SheetTitle("$verb a repeating event")
     Text("$verb only this one, on ${friendlyDate(ed.optString("occurrence"))}, or every time it repeats?", color = Tokens.text2, modifier = Modifier.padding(top = 10.dp))
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Btn("Only this one", { if (delete) model.delete(ed, "this") else model.save(ed, "this") }, Modifier.weight(1f), kind = if (delete) BtnKind.Danger else BtnKind.Normal, lg = true)
-      Btn("All of them", { if (delete) model.delete(ed, "all") else model.save(ed, "all") }, Modifier.weight(1f), kind = if (delete) BtnKind.Danger else BtnKind.Primary, lg = true)
+    ConfirmActions {
+      Btn("All of them", { if (delete) model.delete(ed, "all") else model.save(ed, "all") }, Modifier.fillMaxWidth(), kind = if (delete) BtnKind.Danger else BtnKind.Primary, lg = true)
+      Btn("Only this one", { if (delete) model.delete(ed, "this") else model.save(ed, "this") }, Modifier.fillMaxWidth(), kind = if (delete) BtnKind.Danger else BtnKind.Normal, lg = true)
+      Btn("Cancel", { model.scopeAsk = null }, Modifier.fillMaxWidth(), lg = true)
     }
-    Btn("Cancel", { model.scopeAsk = null }, Modifier.fillMaxWidth().padding(top = 8.dp), kind = BtnKind.Ghost)
   }
 }
 
-/** `.share-row`: a grey pill as wide as the sheet, blue text and icon. */
+/** `.share-row`: a grey pill as wide as the sheet (the kit's large button), blue text and icon. */
 @Composable
 private fun ShareRow(icon: String, text: String, onClick: () -> Unit) {
-  Row(Modifier.fillMaxWidth().padding(top = 18.dp).height(46.dp).clip(Pill.shape).background(Tokens.surface2).clickable(onClick = onClick).padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    Icon24(icon, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
-    Text(text, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+  Btn(onClick, Modifier.fillMaxWidth().padding(top = 18.dp), lg = true) {
+    Icon24(icon, size = 18.dp, tint = Tokens.accentText)
+    Text(text, color = Tokens.accentText, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
 
@@ -1476,16 +1397,12 @@ private fun CalSheet(model: CalendarModel, c: JSONObject, export: (String) -> Un
   val id = c.text("id")
   val from = c.optJSONObject("from")
   WebSheet({ model.calSheet = null }) {
-    Text(if (from != null) c.optString("name") else if (id != null) "Edit calendar" else "New calendar", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+    SheetTitle(if (from != null) c.optString("name") else if (id != null) "Edit calendar" else "New calendar")
     if (from != null) {
       Text("Shared by ${from.optString("name")}" + if (c.optBoolean("canWrite")) "" else " · view only", color = Tokens.text2, modifier = Modifier.padding(top = 10.dp))
     } else {
       WebField(name, { name = it }, Modifier.padding(top = 16.dp), placeholder = "Name, e.g. Work")
-      FlowRow(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        COLORS.forEach { k ->
-          Box(Modifier.size(32.dp).then(if (k == color) Modifier.border(2.dp, Tokens.text2, CircleShape).padding(5.dp) else Modifier).clip(CircleShape).background(Colors.of(k)).clickable { color = k })
-        }
-      }
+      ColorSwatches(color, { color = it }, Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 6.dp), COLORS)
     }
     if (c.optBoolean("subscribed")) {
       val sub = model.data.arr("subs").firstOrNull { it.optString("id") == id }
@@ -1499,14 +1416,15 @@ private fun CalSheet(model: CalendarModel, c: JSONObject, export: (String) -> Un
       val shared = (c.optJSONArray("sharedWith")?.length() ?: 0) > 0
       ShareRow("share", if (shared) c.optString("note") else "Share calendar…") { model.share(id) }
     }
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      when {
-        from != null -> Btn("Leave calendar", { model.deleteCal(id!!, false) }, Modifier.weight(1f), kind = BtnKind.Danger, lg = true)
-        id != null && !c.optBoolean("main") -> Btn("Delete", { model.deleteCal(id, c.optBoolean("subscribed")) }, Modifier.weight(1f), kind = BtnKind.Danger, lg = true)
-        else -> Btn("Cancel", { model.calSheet = null }, Modifier.weight(1f), lg = true)
+    FormActions(lead = {
+      if (from != null) Btn("Leave calendar", { model.deleteCal(id!!, false) }, kind = BtnKind.Danger)
+      else if (id != null && !c.optBoolean("main")) Btn("Delete", { model.deleteCal(id, c.optBoolean("subscribed")) }, kind = BtnKind.Danger)
+    }) {
+      if (from != null) Btn("Done", { model.calSheet = null }, kind = BtnKind.Primary)
+      else {
+        Btn("Cancel", { model.calSheet = null })
+        Btn("Save", { model.saveCal(JSONObject(c.toString()).put("name", name).put("color", color)) }, kind = BtnKind.Primary, enabled = name.isNotBlank())
       }
-      if (from != null) Btn("Done", { model.calSheet = null }, Modifier.weight(1f), kind = BtnKind.Primary, lg = true)
-      else Btn("Save", { model.saveCal(JSONObject(c.toString()).put("name", name).put("color", color)) }, Modifier.weight(1f), kind = BtnKind.Primary, lg = true, enabled = name.isNotBlank())
     }
   }
 }
@@ -1516,14 +1434,14 @@ private fun SubscribeSheet(model: CalendarModel) {
   var url by remember { mutableStateOf("") }
   var name by remember { mutableStateOf("") }
   WebSheet({ model.subscribing = false }) {
-    Text("Subscribe to a link", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+    SheetTitle("Subscribe to a link")
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       WebField(url, { url = it }, placeholder = "https://… or webcal://…", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
       WebField(name, { name = it }, placeholder = "Name (optional)")
     }
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Btn("Cancel", { model.subscribing = false }, Modifier.weight(1f), lg = true)
-      Btn("Subscribe", { model.subscribeTo(url, name) }, Modifier.weight(1f), kind = BtnKind.Primary, lg = true, enabled = url.isNotBlank())
+    FormActions {
+      Btn("Cancel", { model.subscribing = false })
+      Btn("Subscribe", { model.subscribeTo(url, name) }, kind = BtnKind.Primary, enabled = url.isNotBlank())
     }
   }
 }
@@ -1533,7 +1451,7 @@ private fun ImportSheet(model: CalendarModel, items: List<JSONObject>) {
   var targets by remember(items) { mutableStateOf(items.map { "new" }) }
   val cals = model.screen.arr("calendars").filter { it.optBoolean("canEdit") }
   WebSheet({ model.importItems = null }) {
-    Text("Import", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+    SheetTitle("Import")
     items.forEachIndexed { i, it ->
       Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1549,9 +1467,9 @@ private fun ImportSheet(model: CalendarModel, items: List<JSONObject>) {
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Tokens.line))
     }
-    Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Btn("Cancel", { model.importItems = null }, Modifier.weight(1f), lg = true)
-      Btn("Import", { model.runImport(items.mapIndexed { i, it -> JSONObject(it.toString()).put("target", targets[i]) }) }, Modifier.weight(1f), kind = BtnKind.Primary, lg = true, enabled = items.any { it.text("error") == null })
+    FormActions {
+      Btn("Cancel", { model.importItems = null })
+      Btn("Import", { model.runImport(items.mapIndexed { i, it -> JSONObject(it.toString()).put("target", targets[i]) }) }, kind = BtnKind.Primary, enabled = items.any { it.text("error") == null })
     }
   }
 }
