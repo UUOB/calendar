@@ -18,10 +18,10 @@ struct FieldMenu: View {
                 Spacer(minLength: 4)
                 Ico("chevron", size: 14).rotationEffect(.degrees(90)).foregroundStyle(Look.text2)
             }
-            .font(.system(size: 17))
-            .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 46)
-            .background(Look.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Look.line))
+            .font(.system(size: 14))
+            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 32)
+            .background(Look.surface2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Look.line))
             .contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
@@ -74,7 +74,7 @@ struct AlertPick: View {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, it in Button(it.0, action: it.1) }
             } label: {
                 HStack(spacing: 6) { Text(shown); Ico("chevron", size: 13).rotationEffect(.degrees(90)).foregroundStyle(Look.text2) }
-                    .font(.system(size: 15)).foregroundStyle(Look.text).contentShape(Rectangle())
+                    .font(.system(size: 14)).foregroundStyle(Look.text).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         } else {
@@ -107,9 +107,9 @@ struct TaskCard: View {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(c.when.string).font(.system(size: 16, weight: .medium)).padding(.top, 10).padding(.bottom, 8)
+                Text(c.when.string).font(.system(size: 14, weight: .medium)).padding(.top, 10).padding(.bottom, 8)
                 IconRow("tasks", last: !c.hasNotes.bool) { Text("A task from \(from)") }
-                if c.hasNotes.bool { Text(linked(c.notes)).font(.system(size: 15)).textSelection(.enabled).padding(.vertical, 12) }
+                if c.hasNotes.bool { Text(linked(c.notes)).font(.system(size: 14)).textSelection(.enabled).padding(.vertical, 12) }
                 if let app {
                     Button("Open in \(from)") { dismiss(); NSWorkspace.shared.openApplication(at: app, configuration: .init()) }
                         .padding(.top, 14)
@@ -137,24 +137,24 @@ struct CardSheet: View {
             if c.canEdit.bool { IconButton("edit", size: 19, help: "Edit (⌘E)") { dismiss(); model.edit(key) }.keyboardShortcut("e") }
         } content: {
             VStack(alignment: .leading, spacing: 0) {
-                Text(c.when.string).font(.system(size: 16, weight: .medium)).padding(.top, 10).padding(.bottom, 2)
-                if let r = c["repeat"].str { Text(r).font(.system(size: 13)).foregroundStyle(Look.text2).padding(.top, 2) }
+                Text(c.when.string).font(.system(size: 14, weight: .medium)).padding(.top, 10).padding(.bottom, 2)
+                if let r = c["repeat"].str { Text(r).font(.system(size: 12)).foregroundStyle(Look.text2).padding(.top, 2) }
                 HStack(spacing: 7) {
                     Circle().fill(Palette.color(c.color.string)).frame(width: 8, height: 8)
                     Text(c.calendar.string)
                 }
-                .font(.system(size: 13)).foregroundStyle(Look.text2).padding(.top, 2)
+                .font(.system(size: 12)).foregroundStyle(Look.text2).padding(.top, 2)
                 if !c.meeting.isNull {
                     let m = c.meeting
                     Button { open(m.url.string) } label: {
                         HStack(spacing: 10) {
-                            Ico("video", size: 20, stroke: 1.8)
+                            Ico("video", size: 18, stroke: 1.8)
                             Text("Join \(m.name.string)")
                             Spacer()
-                            Text(m.host.string).font(.system(size: 13, weight: .medium)).opacity(0.8)
+                            Text(m.host.string).font(.system(size: 12, weight: .medium)).opacity(0.8)
                         }
                     }
-                    .buttonStyle(UuobButton(.primary, large: true)).environment(\.fillButtons, true).padding(.top, 18)
+                    .buttonStyle(UuobButton(.primary, large: true)).environment(\.fillButtons, true).padding(.top, 16)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if !c.place.string.isEmpty { row("place", last: lastRow == "place") { Text(c.place.string) } }
@@ -185,17 +185,17 @@ struct CardSheet: View {
                             .padding(.vertical, 10)
                         }
                     }
-                    if c.hasNotes.bool { Text(linked(c.notes)).font(.system(size: 15)).textSelection(.enabled).padding(.vertical, 12) }
+                    if c.hasNotes.bool { Text(linked(c.notes)).font(.system(size: 14)).textSelection(.enabled).padding(.vertical, 12) }
                     if c.hasJoining.bool {
                         Button { withAnimation(.easeOut(duration: 0.18)) { joiningOpen.toggle() } } label: {
                             HStack(spacing: 6) {
                                 Text("Joining details")
                                 Ico("chevron", size: 15).rotationEffect(.degrees(joiningOpen ? 90 : 0))
                             }
-                            .font(.system(size: 13)).foregroundStyle(Look.text2).padding(.vertical, 8).contentShape(Rectangle())
+                            .font(.system(size: 12)).foregroundStyle(Look.text2).padding(.vertical, 8).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        if joiningOpen { Text(linked(c.joining)).font(.system(size: 13)).foregroundStyle(Look.text2).textSelection(.enabled) }
+                        if joiningOpen { Text(linked(c.joining)).font(.system(size: 12)).foregroundStyle(Look.text2).textSelection(.enabled) }
                     }
                 }
                 .padding(.top, 10)
@@ -232,14 +232,14 @@ struct CardSheet: View {
         default: mark = ""
         }
         return HStack(spacing: 8) {
-            Text(mark).font(.system(size: 13, weight: .bold)).frame(width: 18)
+            Text(mark).font(.system(size: 12, weight: .bold)).frame(width: 18)
                 .foregroundStyle(p.answer.string == "yes" ? Look.ok : p.answer.string == "no" ? Look.danger : Look.text2)
             Text(p.name.str.flatMap { $0.isEmpty ? nil : $0 } ?? p.email.string).lineLimit(1)
             Spacer()
-            if p.organizer.bool { Text("organizer").font(.system(size: 13)).foregroundStyle(Look.text2) }
-            if p.you.bool { Text("you").font(.system(size: 13)).foregroundStyle(Look.text2) }
+            if p.organizer.bool { Text("organizer").font(.system(size: 12)).foregroundStyle(Look.text2) }
+            if p.you.bool { Text("you").font(.system(size: 12)).foregroundStyle(Look.text2) }
         }
-        .font(.system(size: 15))
+        .font(.system(size: 14))
     }
 
     private func open(_ url: String) {
@@ -295,7 +295,7 @@ struct EventSheet: View {
                 Circle().fill(Palette.color(cal?.color.string ?? "blue")).frame(width: 8, height: 8)
                 PlainMenu(label: cal?.name.string ?? "", items: cals.map { c in (c.name.string, { ed["calendar"] = c.id }) }, color: Look.text2)
             }
-            .font(.system(size: 13))
+            .font(.system(size: 12))
         } content: {
             VStack(alignment: .leading, spacing: 0) {
                 IconRow("clock") {
@@ -367,8 +367,8 @@ struct EventSheet: View {
                     if on { if list.count > 1 { list.removeAll { $0 == code } } } else { list.append(code) }
                     setRep("days", list)
                 } label: {
-                    Text(letter).font(.system(size: 15, weight: .semibold)).foregroundStyle(on ? .white : Look.text2)
-                        .frame(width: 38, height: 38).background(on ? Look.accent : Look.surface2, in: Circle())
+                    Text(letter).font(.system(size: 14, weight: .semibold)).foregroundStyle(on ? .white : Look.text2)
+                        .frame(width: 32, height: 32).background(on ? Look.accent : Look.surface2, in: Circle())
                 }
                 .buttonStyle(PressStyle()).uuobHint(code)
             }
@@ -445,14 +445,14 @@ struct CalSheet: View {
                 // Shared with you: what it is, and Leave.
                 DetailSheet(title: start.name.string, onClose: { model.calSheet = nil }, actions: { EmptyView() }) {
                     Text("Shared by \(start.from.name.string)" + (start.canWrite.bool ? "" : " · view only"))
-                        .font(.system(size: 13)).foregroundStyle(Look.text2).padding(.top, 6).padding(.bottom, 8)
+                        .font(.system(size: 12)).foregroundStyle(Look.text2).padding(.top, 6).padding(.bottom, 8)
                     rows(id)
                 } footer: {
                     HStack {
                         Button("Leave calendar", role: .destructive) { model.deleteCal(id, subscribed: false) }.buttonStyle(UuobButton(.danger))
                         Spacer()
                     }
-                    .padding(.top, 18)
+                    .padding(.top, 16)
                 }
             } else {
                 EditSheet(placeholder: "Name, e.g. Work", title: $name, isNew: id == nil,
@@ -530,10 +530,10 @@ struct ImportSheet: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(it.name.string).lineLimit(1).truncationMode(.middle)
                             if let err = it.error.str {
-                                Text(err).font(.system(size: 13)).foregroundStyle(Look.danger)
+                                Text(err).font(.system(size: 12)).foregroundStyle(Look.danger)
                             } else {
                                 let rep = it.repeating.int
-                                Text("\(it.events.int) events" + (rep > 0 ? ", \(rep) repeating" : "")).font(.system(size: 13)).foregroundStyle(Look.text2)
+                                Text("\(it.events.int) events" + (rep > 0 ? ", \(rep) repeating" : "")).font(.system(size: 12)).foregroundStyle(Look.text2)
                             }
                         }
                         Spacer()
@@ -560,7 +560,7 @@ struct ImportSheet: View {
                 .buttonStyle(UuobButton(.primary)).keyboardShortcut(.return, modifiers: .command)
                 .disabled(!items.contains { $0.error.isNull })
             }
-            .padding(.top, 18)
+            .padding(.top, 16)
         }
         .onAppear { targets = items.map { _ in "new" } }
     }

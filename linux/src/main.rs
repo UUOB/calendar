@@ -105,10 +105,10 @@ pub struct Calendar {
     /// Saves of the view settings, one at a time.
     prefs_lock: std::sync::Arc<relm4::tokio::sync::Mutex<()>>,
     /// The calendar rows as last built (what they show apart from the ticks),
-    /// their ticks and rail dots: kept while only the ticks change, since a row
+    /// and their ticks: kept while only the ticks change, since a row
     /// rebuilt under a resting pointer misses the next click.
     cal_rows: String,
-    cal_ticks: Vec<(gtk::CheckButton, gtk::Button, gtk::Box)>,
+    cal_ticks: Vec<gtk::CheckButton>,
     cal_syncing: Rc<Cell<bool>>,
     tasks: Vec<Value>,
     screen: Value,
@@ -122,8 +122,6 @@ pub struct Calendar {
 pub struct Widgets {
     root: adw::ApplicationWindow,
     cals: gtk::ListBox,
-    /// The folded sidebar: each calendar as its colour.
-    rail_cals: gtk::Box,
     tasks_check: gtk::CheckButton,
     title: gtk::Label,
     /// The title as it reads, and as it reads rested on (today's date in numbers).
@@ -545,21 +543,22 @@ fn style() {
     for c in uuob_kit_gtk::COLORS {
         // The palette's colour (light or dark as the theme is).
         let col = format!("@uuob_{c}");
-        checks.push_str(&format!(".rail-dot-{c} {{ border-radius: 999px; border: 2px solid {col}; }} .rail-dot-{c}.on {{ background: {col}; }}\n"));
         checks.push_str(&format!(".uuob-check-{c} check:checked {{ background: {col}; border-color: {col}; color: white; }} .uuob-check-{c} check {{ border-color: {col}; }}\n"));
         checks.push_str(&format!(".tint-{c} {{ background: alpha({col}, 0.22); color: mix({col}, @window_fg_color, 0.3); }} .tint-{c}.answer-invited {{ background: @window_bg_color; box-shadow: inset 0 0 0 1px alpha({col}, 0.7); }} .tint-{c}.answer-maybe {{ background: alpha({col}, 0.13); }} .tint-{c}.k-repeat {{ background: alpha({col}, 0.13); }} .tint-{c}.k-join {{ background: alpha({col}, 0.30); }}\n"));
     }
     css.load_from_string(&format!(
         "{checks}
-         .side-label {{ margin: 0 0 4px 10px; }}
-         .other-apps {{ margin-top: 28px; }}
-         .cal-row {{ padding: 4px 0; }}
-         list.navigation-sidebar row {{ border-radius: 10px; margin: 0 0 2px; padding: 3px 8px; }}
+         /* P28: a section label 18 above and 6 below its rows; rows 34 apart, as the kit's sidebar rows */
+         .side-label {{ margin: 0 0 6px 8px; }}
+         .other-apps {{ margin-top: 18px; }}
+         .cal-row {{ padding: 0; min-height: 34px; }}
+         list.navigation-sidebar {{ padding: 0; }}
+         list.navigation-sidebar row {{ border-radius: 8px; margin: 0; padding: 0 8px; min-height: 34px; }}
          .cal-name {{ font-weight: 500; }}
-         menubutton.add-cal > button {{ min-width: 30px; min-height: 30px; }}
+         menubutton.add-cal > button {{ min-width: 28px; min-height: 28px; }}
          .cal-row button.icon-btn.sm {{ min-width: 28px; min-height: 28px; opacity: 0; transition: opacity 150ms; }}
          row:hover .cal-row button.icon-btn.sm, .cal-row button.icon-btn.sm:focus {{ opacity: 1; }}
-         .tasks-check {{ margin-left: 11px; }}
+         .tasks-check {{ margin-left: 8px; min-height: 34px; }}
          .tasks-check label {{ margin-left: 6px; font-weight: 500; }}
          .tasks-check check {{ border-color: @uuob_text2; }}
          .tasks-check check:checked {{ background: @uuob_text2; }}
@@ -568,21 +567,26 @@ fn style() {
          .page-column.cal-page {{ padding-bottom: 0; }}
          .cal-main.narrow .mh {{ padding: 0 0 6px; }}
          .cal-main.narrow .cell {{ min-height: 64px; }}
-         button.head {{ padding: 6px 0 10px; background: none; box-shadow: none; }}
+         /* P28: the weekday row 34 (weekday 13 medium, number 17 semibold, today's circle 28) */
+         button.head {{ padding: 0; min-height: 34px; background: none; box-shadow: none; }}
+         /* Denser than other pages' 18: the week's own header row follows at once. */
+         .cal-header.page-toolbar {{ margin-bottom: 10px; }}
+         .cal-header.page-toolbar.compact, .page-column.narrow .cal-header.page-toolbar {{ margin-bottom: 8px; }}
          .wd {{ font-size: 13px; color: @uuob_text2; font-weight: 500; letter-spacing: 0.4px; }}
-         .dn {{ font-size: 22px; font-weight: 600; min-width: 34px; min-height: 34px; border-radius: 999px; }}
+         .dn {{ font-size: 17px; font-weight: 600; min-width: 28px; min-height: 28px; border-radius: 999px; }}
          button.head.today .dn {{ background: @uuob_red; color: white; }}
          button.head.today .wd {{ color: @uuob_red; }}
          separator.strong-line {{ background: alpha(@window_fg_color, 0.14); min-height: 1px; }}
          .ad-cell {{ padding: 3px 2px; min-height: 30px; border-left: 1px solid @uuob_line; }}
          .gutter {{ padding: 6px 8px 0 0; font-size: 12px; color: @uuob_text3; }}
+         .allday-label {{ font-size: 12px; }}
          .ad-pill {{ padding: 3px 8px; min-height: 15px; border-radius: 6px; font-size: 12px; font-weight: 600; box-shadow: none; }}
          .tick {{ min-width: 7px; min-height: 7px; border-radius: 999px; border: 1.5px solid @uuob_text3; }}
          .task {{ background: @uuob_surface2; color: @uuob_text2; }}
          .join-host {{ opacity: 0.75; font-weight: 400; }}
          .k-past {{ opacity: 0.6; }}
          .dot.k-repeat {{ opacity: 0.55; }}
-         entry.title-plain {{ font-size: 22px; font-weight: 600; background: none; border: none; box-shadow: none; outline: none; padding: 0; min-height: 40px; }}
+         entry.title-plain {{ font-size: 20px; font-weight: 600; background: none; border: none; box-shadow: none; outline: none; padding: 0; min-height: 32px; }}
          .cal-line dropdown > button {{ background: none; box-shadow: none; padding: 0 4px; min-height: 24px; font-size: 13px; color: @uuob_text2; }}
          .row-key {{ color: @uuob_text2; }}
          spinbutton.small-num {{ min-width: 0; }}
@@ -590,10 +594,10 @@ fn style() {
          .ad-pill.on {{ border-top-right-radius: 0; border-bottom-right-radius: 0; }}
          .answer-no {{ opacity: 0.45; }}
          .answer-no label {{ text-decoration: line-through; }}
-         .mh {{ font-size: 13px; color: @uuob_text2; font-weight: 600; padding: 0 10px 8px; letter-spacing: 0.4px; }}
+         .mh {{ font-size: 12px; color: @uuob_text2; font-weight: 600; padding: 0 10px 8px; letter-spacing: 0.4px; }}
          .cell {{ border-top: 1px solid @uuob_line; border-left: 1px solid @uuob_line; padding: 4px; min-height: 96px; transition: background 150ms; }}
          .cell:hover {{ background: alpha(@window_fg_color, 0.04); }}
-         box.year {{ padding: 18px 2px 16px; }}
+         box.year {{ padding: 16px 2px 16px; }}
          .ycell {{ min-width: 0; min-height: 0; padding: 0; border-radius: 3px; background: @uuob_surface2; box-shadow: none; }}
          .ycell.l1 {{ background: alpha(@accent_bg_color, 0.28); }} .ycell.l2 {{ background: alpha(@accent_bg_color, 0.5); }}
          .ycell.l3 {{ background: alpha(@accent_bg_color, 0.75); }} .ycell.l4 {{ background: @accent_bg_color; }}
@@ -602,14 +606,14 @@ fn style() {
          .ydot {{ min-width: 5px; min-height: 5px; border-radius: 99px; background: @accent_bg_color; }}
          .ycell.l3 .ydot, .ycell.l4 .ydot {{ background: rgba(255,255,255,0.85); }}
          .cell.other .num {{ color: @uuob_text3; }}
-         button.num {{ min-width: 30px; min-height: 30px; padding: 0; border-radius: 999px; font-size: 15px; font-weight: 600; }}
+         button.num {{ min-width: 28px; min-height: 28px; padding: 0; border-radius: 999px; font-size: 15px; font-weight: 600; }}
          button.num.today {{ background: @uuob_red; color: white; }}
          button.mev, .mev {{ padding: 2px 6px; min-height: 0; border-radius: 6px; font-size: 12px; font-weight: 550; box-shadow: none; }}
          .more {{ padding: 0 6px; font-size: 12px; color: @uuob_text2; }}
          .dot {{ border-radius: 999px; min-width: 7px; min-height: 7px; }}
          .unit {{ color: @uuob_text2; }}
          textview.field {{ min-height: 90px; }}
-         button.wday {{ min-width: 38px; min-height: 38px; padding: 0; border-radius: 999px; background: @uuob_surface2; color: @uuob_text2; font-weight: 650; box-shadow: none; }}
+         button.wday {{ min-width: 32px; min-height: 32px; padding: 0; border-radius: 999px; background: @uuob_surface2; color: @uuob_text2; font-weight: 650; box-shadow: none; }}
          button.wday:checked {{ background: @accent_bg_color; color: white; }}
          .people-st {{ min-width: 18px; font-weight: 700; }}"
     ));
@@ -902,13 +906,11 @@ impl Calendar {
         if rows == self.cal_rows && self.cal_ticks.len() == cals.len() {
             // Only the ticks changed: set them, without counting that as a click.
             self.cal_syncing.set(true);
-            for (c, (check, rail, dot)) in cals.iter().zip(&self.cal_ticks) {
+            for (c, check) in cals.iter().zip(&self.cal_ticks) {
                 let on = c["hidden"] != json!(true);
                 let hint = format!("{} {}", if on { "Hide" } else { "Show" }, s(c, "name"));
                 check.set_active(on);
                 check.set_tooltip_text(Some(&hint));
-                if on { dot.add_css_class("on") } else { dot.remove_css_class("on") }
-                rail.set_tooltip_text(Some(&hint));
             }
             self.cal_syncing.set(false);
         } else {
@@ -953,19 +955,7 @@ impl Calendar {
             row.append(&edit);
             w.cals.append(&gtk::ListBoxRow::builder().child(&row).activatable(false).build());
         }
-        clear(&w.rail_cals);
-        for (c, check) in cals.iter().zip(checks) {
-            let on = c["hidden"] != json!(true);
-            let dot = gtk::Box::builder().width_request(16).height_request(16).halign(gtk::Align::Center).valign(gtk::Align::Center).css_classes(["rail-dot", &format!("rail-dot-{}", s(&c, "color"))]).build();
-            if on {
-                dot.add_css_class("on");
-            }
-            let b = uuob_kit_gtk::rail_button(&dot, &format!("{} {}", if on { "Hide" } else { "Show" }, s(&c, "name")), false);
-            let (tx, id) = (sender.clone(), s(&c, "id").to_string());
-            b.connect_clicked(move |_| tx.input(Msg::ToggleCal(id.clone())));
-            w.rail_cals.append(&b);
-            self.cal_ticks.push((check, b, dot));
-        }
+        self.cal_ticks = checks;
     }
 
     fn render_rest(&mut self, w: &Widgets, sender: &ComponentSender<Self>, screen: Value) {
@@ -1004,7 +994,7 @@ impl Calendar {
         clear(&w.allday);
         clear(&w.columns);
         w.heads.append(&gtk::Box::builder().width_request(56).build());
-        w.allday.append(&gtk::Label::builder().label("all-day").width_request(56).valign(gtk::Align::Start).css_classes(["caption", "dim-label", "gutter"]).build());
+        w.allday.append(&gtk::Label::builder().label("all-day").width_request(56).valign(gtk::Align::Start).css_classes(["caption", "dim-label", "gutter", "allday-label"]).build());
         // The days share the width equally, however long a title is (as the grid's columns do).
         let heads_in = gtk::Box::builder().homogeneous(true).hexpand(true).build();
         let allday_in = gtk::Box::builder().homogeneous(true).hexpand(true).build();
@@ -1016,7 +1006,7 @@ impl Calendar {
             let head = gtk::Button::builder().css_classes(["flat", "head"]).hexpand(true).build();
             let hb = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
             hb.append(&gtk::Label::builder().label(s(col, "weekday").to_uppercase()).valign(gtk::Align::Center).css_classes(["wd"]).build());
-            let n = gtk::Label::builder().label(col["day"].to_string()).css_classes(["dn"]).build();
+            let n = gtk::Label::builder().label(col["day"].to_string()).valign(gtk::Align::Center).css_classes(["dn"]).build();
             if col["today"] == json!(true) {
                 head.add_css_class("today");
             }
@@ -1333,7 +1323,7 @@ impl Calendar {
         let col = form();
         col.set_spacing(0);
         // The kit's editor frame (as `edit_sheet`): the title and ✕ on one line, no header bar.
-        col.set_margin_top(uuob_kit_gtk::SHEET_TOP - 3);
+        col.set_margin_top(uuob_kit_gtk::SHEET_TOP);
         let d = adw::Dialog::builder().content_width(460).build();
         let head = gtk::Box::builder().spacing(4).build();
         let title = gtk::Entry::builder().placeholder_text("New event").text(s(&ed.borrow(), "title")).hexpand(true).css_classes(["sheet-title-edit"]).build();
@@ -1919,38 +1909,22 @@ impl relm4::Component for Calendar {
         }
         // The kit's sidebar add row, at the end of the calendars, opens the three.
         let add = uuob_kit_gtk::sidebar_add_row("Add calendar…", Some(&pop));
-        // 10 down, so the label centres on the page's title row (P19).
-        let head = gtk::Box::builder().spacing(6).margin_top(10).css_classes(["side-label"]).build();
-        head.append(&gtk::Label::builder().label("CALENDARS").xalign(0.0).hexpand(true).css_classes(["section-label"]).build());
+        // The first sidebar item, 12 under the header row (the kit's sidebar top, P25).
+        let head = gtk::Box::builder().spacing(6).css_classes(["side-label"]).build();
+        head.append(&gtk::Label::builder().label("Calendars").xalign(0.0).hexpand(true).css_classes(["section-label", "sidebar-label"]).build());
         let tasks_check = gtk::CheckButton::builder().label("Tasks with dates").css_classes(["cal-row", "tasks-check"]).build();
         let tx = sender.clone();
         tasks_check.connect_toggled(move |_| tx.input(Msg::ToggleTasks));
-        // Settings goes on the toggle's line at the sidebar's foot (the kit's footer).
-        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", 20, 1.75, "text2").upcast_ref()), "Settings", None, false);
+        // Settings goes at the sidebar's foot (the kit's footer).
+        let settings = uuob_kit_gtk::sidebar_row(Some(uuob_kit_gtk::icon("settings", uuob_kit_gtk::size::GLYPH, 1.75, "text2").upcast_ref()), "Settings", None, false);
         let tx = sender.clone();
         settings.connect_clicked(move |_| tx.input(Msg::Settings));
-        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+        let side = gtk::Box::builder().orientation(gtk::Orientation::Vertical).build();
         side.append(&head);
         side.append(&cals);
         side.append(&add);
-        side.append(&gtk::Label::builder().label("FROM OTHER APPS").xalign(0.0).css_classes(["section-label", "side-label", "other-apps"]).build());
+        side.append(&gtk::Label::builder().label("From other apps").xalign(0.0).css_classes(["section-label", "sidebar-label", "side-label", "other-apps"]).build());
         side.append(&tasks_check);
-        // The folded sidebar: each calendar as its colour, a + for a new calendar, tasks, Settings.
-        let rail = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        let rail_add = uuob_kit_gtk::rail_icon("plus", "New calendar", false);
-        let tx = sender.clone();
-        rail_add.connect_clicked(move |_| tx.input(Msg::CalSheet(None)));
-        let rail_cals = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
-        rail.append(&rail_cals);
-        rail.append(&rail_add);
-        let rail_tasks = uuob_kit_gtk::rail_icon("tasks", "Tasks with dates", false);
-        let tx = sender.clone();
-        rail_tasks.connect_clicked(move |_| tx.input(Msg::ToggleTasks));
-        rail.append(&rail_tasks);
-        let rail_settings = uuob_kit_gtk::rail_icon("settings", "Settings (Ctrl+,)", false);
-        let tx = sender.clone();
-        rail_settings.connect_clicked(move |_| tx.input(Msg::Settings));
-
         // The main part: the header, then the week or the month.
         let title = gtk::Label::builder().xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["toolbar-title"]).build();
         let title_marks: Rc<RefCell<(String, String)>> = Rc::default();
@@ -1999,19 +1973,15 @@ impl relm4::Component for Calendar {
         nav.append(&prev);
         nav.append(&today);
         nav.append(&next);
-        let header = adw::HeaderBar::builder().show_title(false).show_start_title_buttons(false).build();
-        // One row on computers; on phones the title and + first, the views and dates below
-        // (the breakpoint further down moves them, as the web version's header wraps).
+        // The title row: the title and its own ‹ Today ›. The views (centred) and the + go up on
+        // the header row, the kit's (P25), in every window.
         let top = gtk::Grid::builder().column_spacing(14).row_spacing(8).css_classes(["cal-header", "page-toolbar"]).build();
         // At the row's top, where every app's title is. In a box: a label straight in the grid
         // sizes the row by its baseline (48, not the title's 40) and the buttons sat 4 low.
         let title_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Start).build();
         title_box.append(&title);
         top.attach(&title_box, 0, 0, 1, 1);
-        top.attach(&switch, 1, 0, 1, 1);
-        top.attach(&nav, 2, 0, 1, 1);
-        newb.set_halign(gtk::Align::End);
-        top.attach(&newb, 3, 0, 1, 1);
+        top.attach(&nav, 1, 0, 1, 1);
         let heads = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let allday = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let hours = gtk::DrawingArea::builder().width_request(56).content_height((HOUR * 24.0) as i32).build();
@@ -2036,31 +2006,17 @@ impl relm4::Component for Calendar {
         let main_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["cal-main"]).build();
         main_col.append(&top);
         main_col.append(&toast);
-        let main_view = adw::ToolbarView::new();
-        main_view.add_top_bar(&header);
         // The kit's page column (its sides and title), with no room under it: the grid runs to the bottom.
         let page = uuob_kit_gtk::page_column(100_000, &main_col);
         page.add_css_class("cal-page");
-        main_view.set_content(Some(&page));
-        // The calendars on the left (a rail of their colours when folded or narrow), the calendar on the right.
-        // The window's buttons once, on the calendar's side; the sidebar's header has Update.
-        let scaffold = uuob_kit_gtk::SidebarScaffold::new("calendar", &side, &rail, &main_view);
+        // The calendars on the left, the calendar on the right, under the kit's header row.
+        let scaffold = uuob_kit_gtk::SidebarScaffold::new("calendar", &side, &page);
         scaffold.set_header(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
         scaffold.set_footer(&settings);
-        scaffold.set_rail_footer(&rail_settings);
-        // Narrow windows: the phones' own switch and a header on two rows.
+        scaffold.set_center(&switch);
+        scaffold.set_end(&newb);
+        // Narrow windows: the phones' own views (Day, 3 days, Month).
         let narrow_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("condition"));
-        if let Some(lm) = top.layout_manager() {
-            let at = |w: &gtk::Widget, prop: &str, v: i32| narrow_bp.add_setter(&lm.layout_child(w), prop, Some(&v.to_value()));
-            at(title_box.upcast_ref(), "column-span", 3);
-            at(switch.upcast_ref(), "row", 1);
-            at(switch.upcast_ref(), "column", 0);
-            at(nav.upcast_ref(), "row", 1);
-            at(nav.upcast_ref(), "column", 1);
-            at(nav.upcast_ref(), "column-span", 3);
-        }
-        narrow_bp.add_setter(&switch, "halign", Some(&gtk::Align::Start.to_value()));
-        narrow_bp.add_setter(&nav, "halign", Some(&gtk::Align::End.to_value()));
         narrow_bp.add_setter(&main_col, "css-classes", Some(&["cal-main", "narrow"].to_value()));
         let tx = sender.clone();
         narrow_bp.connect_apply(move |_| tx.input(Msg::Show("narrow".into())));
@@ -2168,7 +2124,7 @@ impl relm4::Component for Calendar {
             upcoming_gen: 0,
             shown_today: today_s,
         };
-        let widgets = Widgets { root: root.clone(), cals, rail_cals, tasks_check, title, title_marks, title_dated, switch, body, heads, allday, columns, hours, grid_scroll, month, year, toast };
+        let widgets = Widgets { root: root.clone(), cals, tasks_check, title, title_marks, title_dated, switch, body, heads, allday, columns, hours, grid_scroll, month, year, toast };
         model.render(&widgets, &sender);
         // Open on the morning, once the grid has its height (behind the connect screen it has none yet).
         let adj = widgets.grid_scroll.vadjustment();

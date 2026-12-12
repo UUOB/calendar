@@ -147,8 +147,6 @@ import app.uuob.kit.NumberWheel
 import app.uuob.kit.IconRow
 import app.uuob.kit.DetailSheet
 import app.uuob.kit.EditSheet
-import app.uuob.kit.RailButton
-import app.uuob.kit.RailIcon
 import app.uuob.kit.Shortcuts
 import app.uuob.kit.ShortcutsHost
 import app.uuob.kit.SidebarScaffold
@@ -169,7 +167,13 @@ import app.uuob.kit.FormActions
 import app.uuob.kit.inkShift
 import app.uuob.kit.Pill
 import app.uuob.kit.SectionLabel
+import app.uuob.kit.SidebarLabel
+import app.uuob.kit.LocalSidebarToggle
+import app.uuob.kit.leadShift
+import app.uuob.kit.TitleRowHeight
 import app.uuob.kit.Segmented
+import app.uuob.kit.titleSize
+import app.uuob.kit.titleSpacing
 import app.uuob.kit.SettingsGroup
 import app.uuob.kit.SettingsRow
 import app.uuob.kit.SettingsSheet
@@ -593,11 +597,11 @@ fun CalendarScreen(model: CalendarModel) {
   val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/calendar")) { uri -> val id = exportId; if (uri != null && id != null) model.exportTo(uri, id) }
   val files = { pickFiles.launch(arrayOf("text/calendar", "text/plain", "application/octet-stream")) }
 
-  // The calendars: a drawer on phones, the sidebar (or a rail of their colours) on tablets.
+  // The calendars: a drawer on phones, the sidebar (open or closed) on tablets; its button in the header's title row (P30).
   ShortcutsHost(calendarShortcuts(model, files)) {
   SidebarScaffold(model.calsOpen, { model.calsOpen = it }, sidebar = {
     Sidebar(model, s, files, Modifier.weight(1f))
-  }, rail = { CalendarRail(model, s) }, footer = {
+  }, footer = {
     SettingsFoot { model.settingsOpen = true }
   }) {
   BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -606,7 +610,7 @@ fun CalendarScreen(model: CalendarModel) {
     LaunchedEffect(wide) { model.narrow = !wide }
     // The calendar fills the page down to its foot: no room under it.
     Column(Modifier.fillMaxSize().safeDrawingPadding().pageFrame(narrow, bottom = 0.dp)) {
-      Header(model, s, wide, narrow, phone = LocalDrawerMode.current)
+      Header(model, s, wide, narrow)
       when (s.optString("view")) {
         "month" -> MonthView(model, s, wide)
         "year" -> YearView(model, s, wide)
@@ -653,25 +657,8 @@ private fun importText(r: JSONObject): String {
 private fun MenuItem(icon: String, text: String, onClick: () -> Unit) {
   Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(9.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     Icon24(icon, size = 17.dp, stroke = 2.2f, tint = MaterialTheme.colorScheme.primary)
-    Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Text(text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
   }
-}
-
-/** The folded sidebar on a tablet: a + for a new calendar, each calendar as its colour (tap to show or hide), tasks, Settings. */
-@Composable
-private fun ColumnScope.CalendarRail(model: CalendarModel, s: JSONObject) {
-  RailIcon("plus", "New calendar") { model.newCalendar() }
-  Box(Modifier.padding(vertical = 6.dp).width(28.dp).height(1.dp).background(Tokens.line))
-  s.arr("calendars").forEach { c ->
-    val col = Colors.of(c.optString("color"))
-    val on = !c.optBoolean("hidden")
-    RailButton((if (on) "Hide " else "Show ") + c.optString("name"), onClick = { model.toggleCal(c.optString("id")) }) {
-      Box(Modifier.size(16.dp).clip(CircleShape).border(2.dp, col, CircleShape).background(if (on) col else Color.Transparent))
-    }
-  }
-  RailIcon("tasks", if (s.optBoolean("showTasks")) "Hide tasks" else "Show tasks", s.optBoolean("showTasks")) { model.toggleTasks() }
-  Spacer(Modifier.weight(1f))
-  RailIcon("settings", "Settings") { model.settingsOpen = true }
 }
 
 /** The shared shortcuts with a keyboard (docs/design.md) and Calendar's own. */
@@ -692,12 +679,13 @@ private fun calendarShortcuts(model: CalendarModel, files: () -> Unit) = Shortcu
 @Composable
 private fun Sidebar(model: CalendarModel, s: JSONObject, files: () -> Unit, modifier: Modifier) {
   Column(modifier.verticalScroll(rememberScrollState())) {
-    // Its middle on the title row's, as a sidebar's first row (P19).
-    SectionLabel("Calendars", Modifier.padding(start = 10.dp, top = 8.dp, bottom = 8.dp))
+    // The first item 16 under the title row (P30: the sidebar's toggle sits level with it, the scaffold leaves 15 under that).
+    SidebarLabel("Calendars", Modifier.padding(start = 12.dp, top = 1.dp, bottom = 8.dp))
     for (c in s.arr("calendars")) {
-      // 40 tall, like every sidebar row (the kit's SidebarRow, SidebarAdd): the 28 edit button and 6 above and below.
-      Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Check(!c.optBoolean("hidden"), Colors.of(c.optString("color")), { model.toggleCal(c.optString("id")) })
+      // 48 tall, 1 above and below, like every sidebar row (the kit's SidebarRow, SidebarAdd). Not clipped, so the check keeps its full 48 to tap.
+      Row(Modifier.fillMaxWidth().padding(vertical = 1.dp).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // In the kit's 24 icon column, so the names line up with Add calendar…'s.
+        Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Check(!c.optBoolean("hidden"), Colors.of(c.optString("color")), { model.toggleCal(c.optString("id")) }) }
         Text(c.optString("name"), Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (c.optBoolean("subscribed")) Icon24("link", size = 15.dp, tint = Tokens.text3)
         if (c.optBoolean("shared")) Icon24("people", size = 15.dp, tint = Tokens.text3)
@@ -713,17 +701,17 @@ private fun Sidebar(model: CalendarModel, s: JSONObject, files: () -> Unit, modi
       MenuItem("download", "Import a file") { close(); files() }
       MenuItem("link", "Subscribe to a link") { close(); model.calsOpen = false; model.subscribing = true }
     }
-    SectionLabel("From other apps", Modifier.padding(start = 10.dp, top = 28.dp, bottom = 8.dp))
-    Row(Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      Check(s.optBoolean("showTasks"), Tokens.text2, { model.toggleTasks() })
-      Text("Tasks with dates", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+    SidebarLabel("From other apps", Modifier.padding(start = 12.dp, top = 24.dp, bottom = 8.dp))
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Box(Modifier.width(24.dp), contentAlignment = Alignment.Center) { Check(s.optBoolean("showTasks"), Tokens.text2, { model.toggleTasks() }) }
+      Text("Tasks with dates", Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
       if (!s.optBoolean("showTasks")) Icon24("lock", size = 14.dp, tint = Tokens.text3)
     }
   }
 }
 
 @Composable
-private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: Boolean, phone: Boolean) {
+private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: Boolean) {
   val title = s.getJSONObject("title")
   // Held down, the title shows today's date in numbers until it's let go.
   var dated by remember { mutableStateOf(false) }
@@ -740,45 +728,49 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
         }
       },
       mod.pointerInput(Unit) { detectTapGestures(onLongPress = { dated = true }, onPress = { tryAwaitRelease(); dated = false }) },
-      fontSize = if (narrow) 28.sp else 34.sp, letterSpacing = (-0.85).sp, maxLines = 1, softWrap = false,
-      autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = if (narrow) 28.sp else 34.sp),
+      fontSize = titleSize, letterSpacing = titleSpacing, maxLines = 1, softWrap = false,
+      autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = titleSize),
     )
   }
-  val vs = s.arr("views")
-  val switch = @Composable { mod: Modifier, fill: Boolean ->
-    Segmented(vs.map { it.optString("name") }, vs.indexOfFirst { it.optString("id") == s.optString("view") }, mod, compact = fill) { model.show(vs[it].optString("id")) }
-  }
-  val nav = @Composable {
-    // 12 apart, so each round button keeps a full 48 to tap; the › glyph on the page edge.
+  val nav = @Composable { atEdge: Boolean ->
+    // 12 apart, so each round button keeps a full 48 to tap; the › glyph on the page edge when it ends the row.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       IconBtn("left", { model.move(-1) }, description = "Previous")
       Btn("Today", { model.cursor = today() }, small = true)
-      IconBtn("right", { model.move(1) }, description = "Next", edge = if (wide) Edge.None else Edge.End)
+      IconBtn("right", { model.move(1) }, description = "Next", edge = if (atEdge) Edge.End else Edge.None)
     }
   }
+  val vs = s.arr("views")
+  val switch = @Composable { Segmented(vs.map { it.optString("name") }, vs.indexOfFirst { it.optString("id") == s.optString("view") }, compact = narrow) { model.show(vs[it].optString("id")) } }
   val new = @Composable { PlusButton({ model.newEventOn(null) }, "New event") }
-  if (wide) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-      titleText(Modifier.weight(1f)); switch(Modifier, false); nav(); new()
+  // The sidebar's button (the drawer's menu, or Show sidebar when it is closed) at the title row's left, its glyph on the page edge.
+  val lead = LocalSidebarToggle.current
+  val leadBtn = @Composable { if (lead != null) IconBtn(lead.icon, lead.onClick, description = lead.description, edge = Edge.Start) }
+  val titleMod = if (lead != null) Modifier.offset(x = leadShift(lead.icon)) else Modifier
+  if (!narrow) {
+    // A wide page (P30, tablet): one row, the title and ‹ Today › at the left, the switcher and the + at the right.
+    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp).heightIn(min = TitleRowHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        leadBtn()
+        titleText(titleMod.weight(1f, fill = false))
+        nav(false)
+      }
+      switch()
+      new()
     }
   } else {
-    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(17.dp)) {
-      // The controls on top: on phones the menu (the calendars' drawer), then a compact
-      // switch (at most four views), and the + at the row's end.
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-          if (phone) IconBtn("menu", { model.calsOpen = true }, description = "Calendars", edge = Edge.Start)
-          // Follows the menu's glyph onto the edge, as the kit's toolbar title does.
-          switch(if (phone) Modifier.offset(x = inkShift("menu", 22.dp, 36.dp, Edge.Start)) else Modifier, true)
-        }
-        Spacer(Modifier.weight(1f))
+    // A phone, or a tablet page squeezed by its sidebar (P30): the title row (the menu, the title, the +), then the
+    // switcher with ‹ Today › at its end. A long month shrinks rather than running into the +.
+    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Row(Modifier.fillMaxWidth().heightIn(min = TitleRowHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        leadBtn()
+        titleText(titleMod.weight(1f))
         new()
       }
-      // Then the title, with ‹ Today › at the row's end; a long month shrinks rather than
-      // running into it. The kit puts the menu's and ›'s glyphs on the page edge.
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        titleText(Modifier.weight(1f))
-        nav()
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        switch()
+        Spacer(Modifier.weight(1f))
+        nav(true)
       }
     }
   }
@@ -820,12 +812,13 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
     cols.forEach { c ->
       val today = c.optBoolean("today")
       Row(
-        Modifier.weight(1f).clickable(enabled = cols.size > 1 && s.optString("dayView") != s.optString("view")) { model.day(c.optString("date")) }.padding(top = 6.dp, bottom = 10.dp),
+        // 36 tall (P28): weekday 13, the day 17 in a 30 circle.
+        Modifier.weight(1f).height(36.dp).clickable(enabled = cols.size > 1 && s.optString("dayView") != s.optString("view")) { model.day(c.optString("date")) },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
       ) {
-        if (cols.size <= 4) Text(c.optString("weekday").uppercase(), fontSize = 13.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.4.sp, color = if (today) red else Tokens.text2)
-        Box(Modifier.size(34.dp).clip(CircleShape).background(if (today) red else Color.Transparent), contentAlignment = Alignment.Center) {
-          Text("${c.optInt("day")}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = if (today) Color.White else MaterialTheme.colorScheme.onSurface)
+        if (cols.size <= 4) Text(c.optString("weekday"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (today) red else Tokens.text2)
+        Box(Modifier.size(30.dp).clip(CircleShape).background(if (today) red else Color.Transparent), contentAlignment = Alignment.Center) {
+          Text("${c.optInt("day")}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (today) Color.White else MaterialTheme.colorScheme.onSurface)
         }
       }
     }
@@ -1199,7 +1192,7 @@ private fun TaskCard(model: CalendarModel, c: JSONObject) {
   DetailSheet(c.optString("title"), { model.card = null }) {
     Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
     Spacer(Modifier.height(6.dp))
-    IconRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 15.sp, modifier = Modifier.weight(1f)) }
+    IconRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 16.sp, modifier = Modifier.weight(1f)) }
     if (c.optBoolean("hasNotes")) LinkedText(c.arr("notes"), Modifier.padding(top = 14.dp))
     if (open != null) Btn("Open in $from", { model.card = null; ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth().padding(top = 18.dp), lg = true)
   }
@@ -1216,21 +1209,21 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
     if (c.optBoolean("canEdit")) IconBtn("edit", { model.edit(c.getJSONObject("event").optString("key")) }, size = 19.dp, description = "Edit")
   }) {
     Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    c.text("repeat")?.let { Text(it, fontSize = 13.sp, color = Tokens.text2, modifier = Modifier.padding(top = 2.dp)) }
+    c.text("repeat")?.let { Text(it, fontSize = 14.sp, color = Tokens.text2, modifier = Modifier.padding(top = 2.dp)) }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
       Box(Modifier.size(9.dp).clip(CircleShape).background(Colors.of(c.optString("color")))); Spacer(Modifier.width(7.dp))
-      Text(c.optString("calendar"), fontSize = 13.sp, color = Tokens.text2)
+      Text(c.optString("calendar"), fontSize = 14.sp, color = Tokens.text2)
     }
     c.optJSONObject("meeting")?.let { m ->
       Btn({ runCatching { uri.openUri(m.optString("url")) } }, Modifier.fillMaxWidth().padding(top = 18.dp), kind = BtnKind.Primary, lg = true) {
         Icon24("video", size = 20.dp, stroke = 1.8f)
         Text("Join ${m.optString("name")}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(m.optString("host"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(m.optString("host"), color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
       }
     }
     Spacer(Modifier.height(6.dp))
-    if (c.optString("place").isNotEmpty()) IconRow("place") { Text(c.optString("place"), fontSize = 15.sp, modifier = Modifier.weight(1f)) }
-    c.text("url")?.let { u -> IconRow("link", Modifier.clickable { runCatching { uri.openUri(u) } }, tint = MaterialTheme.colorScheme.primary) { Text(c.optString("url_shown"), fontSize = 15.sp, color = Tokens.accentText, modifier = Modifier.weight(1f)) } }
+    if (c.optString("place").isNotEmpty()) IconRow("place") { Text(c.optString("place"), fontSize = 16.sp, modifier = Modifier.weight(1f)) }
+    c.text("url")?.let { u -> IconRow("link", Modifier.clickable { runCatching { uri.openUri(u) } }, tint = MaterialTheme.colorScheme.primary) { Text(c.optString("url_shown"), fontSize = 16.sp, color = Tokens.accentText, modifier = Modifier.weight(1f)) } }
     if (c.optBoolean("timed")) IconRow("bell") {
       Box(Modifier.weight(1f)) {
         AlertPick(c.arr("alertOptions"), c.optString("alert"), plain = true) { v ->
@@ -1242,7 +1235,7 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
     val people = c.arr("people")
     if (people.isNotEmpty()) {
       IconRow("people", Modifier.clickable { peopleOpen = !peopleOpen }, last = peopleOpen) {
-        Text(c.optString("peopleSummary"), fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(c.optString("peopleSummary"), fontSize = 16.sp, modifier = Modifier.weight(1f))
         Icon24("chevron", Modifier.rotate(if (peopleOpen) 90f else 0f), size = 16.dp, tint = Tokens.text3)
       }
       if (peopleOpen) {
@@ -1254,8 +1247,8 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
                 Text(mark, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = col)
               }
               Text(p.text("name")?.takeIf { it.isNotEmpty() } ?: p.optString("email"), fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-              if (p.optBoolean("organizer")) Text("organizer", fontSize = 13.sp, color = Tokens.text2)
-              if (p.optBoolean("you")) Text("you", fontSize = 13.sp, color = Tokens.text2)
+              if (p.optBoolean("organizer")) Text("organizer", fontSize = 14.sp, color = Tokens.text2)
+              if (p.optBoolean("you")) Text("you", fontSize = 14.sp, color = Tokens.text2)
             }
           }
         }
@@ -1312,12 +1305,12 @@ private fun EventSheet(model: CalendarModel, start: JSONObject) {
     },
   ) {
     IconRow("clock") {
-      Text("All-day", fontSize = 15.sp, modifier = Modifier.weight(1f))
+      Text("All-day", fontSize = 16.sp, modifier = Modifier.weight(1f))
       WebSwitch(allDay, { set("all_day", it) })
     }
     listOf(Triple("Starts", "date", "start"), Triple("Ends", "end_date", "end")).forEach { (label, dk, tk) ->
       IconRow(null) {
-        Text(label, fontSize = 15.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
+        Text(label, fontSize = 16.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
         DateField(ed.optString(dk), plain = true) { if (dk == "date") ed = JSONObject(moveStart(ed.toString(), it)) else set("end_date", it) }
         if (!allDay) TimeField(ed.optString(tk), { t -> t?.let { set(tk, it) } }, Modifier.width(76.dp), plain = true)
       }
@@ -1343,16 +1336,16 @@ private fun EventSheet(model: CalendarModel, start: JSONObject) {
       val n = rep.optInt("interval", 1)
       val unit = (mapOf("DAILY" to "day", "WEEKLY" to "week", "MONTHLY" to "month", "YEARLY" to "year")[freq] ?: "") + if (n > 1) "s" else ""
       IconRow(null) {
-        Text("Every", fontSize = 15.sp, color = Tokens.text2)
-        WebField(n.toString(), { v -> v.toIntOrNull()?.let { setRep("interval", it.coerceIn(1, 99)) } }, Modifier.width(52.dp), minHeight = 36.dp, textStyle = TextStyle(fontSize = 15.sp, textAlign = TextAlign.Center), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-        Text(unit, fontSize = 15.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
+        Text("Every", fontSize = 16.sp, color = Tokens.text2)
+        WebField(n.toString(), { v -> v.toIntOrNull()?.let { setRep("interval", it.coerceIn(1, 99)) } }, Modifier.width(52.dp), minHeight = 36.dp, textStyle = TextStyle(fontSize = 16.sp, textAlign = TextAlign.Center), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        Text(unit, fontSize = 16.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
         Select(listOf("never" to "forever", "until" to "until a date", "count" to "a number of times"), rep.optString("ends"), plain = true) { setRep("ends", it) }
       }
       when (rep.optString("ends")) {
-        "until" -> IconRow(null) { Text("Until", fontSize = 15.sp, color = Tokens.text2, modifier = Modifier.weight(1f)); DateField(rep.optString("until"), plain = true) { setRep("until", it) } }
+        "until" -> IconRow(null) { Text("Until", fontSize = 16.sp, color = Tokens.text2, modifier = Modifier.weight(1f)); DateField(rep.optString("until"), plain = true) { setRep("until", it) } }
         "count" -> IconRow(null) {
-          WebField(rep.optInt("count", 10).toString(), { v -> v.toIntOrNull()?.let { setRep("count", it.coerceIn(1, 999)) } }, Modifier.width(60.dp), minHeight = 36.dp, textStyle = TextStyle(fontSize = 15.sp, textAlign = TextAlign.Center), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-          Text("times", fontSize = 15.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
+          WebField(rep.optInt("count", 10).toString(), { v -> v.toIntOrNull()?.let { setRep("count", it.coerceIn(1, 999)) } }, Modifier.width(60.dp), minHeight = 36.dp, textStyle = TextStyle(fontSize = 16.sp, textAlign = TextAlign.Center), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+          Text("times", fontSize = 16.sp, color = Tokens.text2, modifier = Modifier.weight(1f))
         }
       }
     }
@@ -1360,8 +1353,8 @@ private fun EventSheet(model: CalendarModel, start: JSONObject) {
       val before = model.screen.opt("before").takeIf { it is Number }?.let { (it as Number).toLong() }
       IconRow("bell") { AlertPick(objects(alertOptions(ed.optString("alert"), before, true)), ed.optString("alert"), plain = true) { set("alert", it) }; Spacer(Modifier.weight(1f)) }
     }
-    IconRow("place") { WebField(ed.optString("location"), { set("location", it) }, Modifier.weight(1f), placeholder = "Location", minHeight = 36.dp, border = false, textStyle = TextStyle(fontSize = 15.sp)) }
-    IconRow("notes", last = true, top = true) { WebField(ed.optString("notes"), { set("notes", it) }, Modifier.weight(1f), placeholder = "Notes", singleLine = false, minHeight = 60.dp, border = false, textStyle = TextStyle(fontSize = 15.sp)) }
+    IconRow("place") { WebField(ed.optString("location"), { set("location", it) }, Modifier.weight(1f), placeholder = "Location", minHeight = 36.dp, border = false, textStyle = TextStyle(fontSize = 16.sp)) }
+    IconRow("notes", last = true, top = true) { WebField(ed.optString("notes"), { set("notes", it) }, Modifier.weight(1f), placeholder = "Notes", singleLine = false, minHeight = 60.dp, border = false, textStyle = TextStyle(fontSize = 16.sp)) }
   }
 }
 
@@ -1406,11 +1399,11 @@ private fun CalSheet(model: CalendarModel, c: JSONObject, export: (String) -> Un
     }
     if (c.optBoolean("subscribed")) {
       val sub = model.data.arr("subs").firstOrNull { it.optString("id") == id }
-      if (sub != null) Text("Updated ${ago(sub.optLong("refreshed"))}", fontSize = 13.sp, color = Tokens.text2, modifier = Modifier.padding(top = 16.dp))
+      if (sub != null) Text("Updated ${ago(sub.optLong("refreshed"))}", fontSize = 14.sp, color = Tokens.text2, modifier = Modifier.padding(top = 16.dp))
       if (sub != null) ShareRow("download", "Update now") { model.refreshNow(id!!) }
     }
     if (id != null) ShareRow("share", "Save as .ics file") { export(id) }
-    if (model.note.isNotEmpty()) Text(model.note, fontSize = 13.sp, color = Tokens.text2, modifier = Modifier.padding(top = 16.dp))
+    if (model.note.isNotEmpty()) Text(model.note, fontSize = 14.sp, color = Tokens.text2, modifier = Modifier.padding(top = 16.dp))
     if (c.optBoolean("main")) {
     } else if (id != null && from == null) {
       val shared = (c.optJSONArray("sharedWith")?.length() ?: 0) > 0
@@ -1457,10 +1450,10 @@ private fun ImportSheet(model: CalendarModel, items: List<JSONObject>) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
           Text(it.optString("name"), fontWeight = FontWeight.Bold)
           val err = it.text("error")
-          if (err != null) Text(err, fontSize = 13.sp, color = Tokens.text2)
+          if (err != null) Text(err, fontSize = 14.sp, color = Tokens.text2)
           else {
             val rep = it.optInt("repeating")
-            Text("${it.optInt("events")} events${if (rep > 0) ", $rep repeating" else ""}", fontSize = 13.sp, color = Tokens.text2)
+            Text("${it.optInt("events")} events${if (rep > 0) ", $rep repeating" else ""}", fontSize = 14.sp, color = Tokens.text2)
           }
         }
         if (it.text("error") == null) Select(listOf("new" to "New calendar") + cals.map { c -> c.optString("id") to "Into ${c.optString("name")}" }, targets[i]) { v -> targets = targets.toMutableList().also { t -> t[i] = v } }
@@ -1484,7 +1477,7 @@ private fun CalendarSettings(model: CalendarModel, s: JSONObject) {
       // How a date is written in numbers (holding the title shows today's).
       val formats = s.arr("dateFormats")
       IconRow("calendar", last = true) {
-        Text("Date", fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text("Date", fontSize = 16.sp, modifier = Modifier.weight(1f))
         Segmented(formats.map { it.optString("name") }, formats.indexOfFirst { it.optString("id") == s.optString("dateFormat") }.coerceAtLeast(0)) { model.setDateFormat(formats[it].optString("id")) }
       }
     }
@@ -1496,7 +1489,7 @@ private fun CalendarSettings(model: CalendarModel, s: JSONObject) {
         val ticked = id in on
         val can = if (ticked) on.size > 1 else on.size < most
         IconRow(if (i == 0) "calendar" else null, Modifier.clickable(enabled = can) { model.setViews(if (ticked) on - id else on + id) }, last = i == VIEWS.size - 1) {
-          Text(name, fontSize = 15.sp, modifier = Modifier.weight(1f))
+          Text(name, fontSize = 16.sp, modifier = Modifier.weight(1f))
           Check(ticked, null, { if (can) model.setViews(if (ticked) on - id else on + id) }, enabled = can || ticked)
         }
       }
@@ -1505,15 +1498,15 @@ private fun CalendarSettings(model: CalendarModel, s: JSONObject) {
       val before = s.opt("before").takeIf { it is Number }?.let { (it as Number).toLong() }
       val current = before?.toString() ?: "none"
       IconRow("bell") {
-        Text("Default alert", fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text("Default alert", fontSize = 16.sp, modifier = Modifier.weight(1f))
         AlertPick(objects(alertOptions(current, before, false)), current, plain = true) { model.setBefore(it.toLongOrNull()) }
       }
       val emails = s.strs("emails")
       IconRow("at", last = emails.isEmpty()) {
-        Text("Your addresses", fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (emails.isEmpty()) Text("None yet", fontSize = 15.sp, color = Tokens.text3)
+        Text("Your addresses", fontSize = 16.sp, modifier = Modifier.weight(1f))
+        if (emails.isEmpty()) Text("None yet", fontSize = 16.sp, color = Tokens.text3)
       }
-      emails.forEachIndexed { i, a -> IconRow(null, last = i == emails.size - 1) { Text(a, fontSize = 15.sp, color = Tokens.text2, modifier = Modifier.weight(1f), maxLines = 1); IconBtn("close", { model.forgetAddress(a) }, size = 16.dp, description = "Forget") } }
+      emails.forEachIndexed { i, a -> IconRow(null, last = i == emails.size - 1) { Text(a, fontSize = 16.sp, color = Tokens.text2, modifier = Modifier.weight(1f), maxLines = 1); IconBtn("close", { model.forgetAddress(a) }, size = 16.dp, description = "Forget") } }
     }
   }
 }
