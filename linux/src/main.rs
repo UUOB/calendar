@@ -993,8 +993,8 @@ impl Calendar {
         clear(&w.heads);
         clear(&w.allday);
         clear(&w.columns);
-        w.heads.append(&gtk::Box::builder().width_request(56).build());
-        w.allday.append(&gtk::Label::builder().label("all-day").width_request(56).valign(gtk::Align::Start).css_classes(["caption", "dim-label", "gutter", "allday-label"]).build());
+        w.heads.append(&gtk::Box::builder().width_request(48).build());
+        w.allday.append(&gtk::Label::builder().label("all-day").width_request(48).valign(gtk::Align::Start).css_classes(["caption", "dim-label", "gutter", "allday-label"]).build());
         // The days share the width equally, however long a title is (as the grid's columns do).
         let heads_in = gtk::Box::builder().homogeneous(true).hexpand(true).build();
         let allday_in = gtk::Box::builder().homogeneous(true).hexpand(true).build();
@@ -1052,7 +1052,7 @@ impl Calendar {
             font.set_absolute_size(11.0 * gtk::pango::SCALE as f64);
             layout.set_font_description(Some(&font));
             for h in 1..24 {
-                layout.set_text(&dates::friendly_time(&format!("{h:02}:00"), hour12));
+                layout.set_text(&dates::hour_label(h, hour12));
                 let (tw, th) = layout.pixel_size();
                 cr.move_to(wd as f64 - tw as f64 - 8.0, h as f64 * HOUR - th as f64 / 2.0);
                 pangocairo::functions::show_layout(cr, &layout);
@@ -1953,28 +1953,33 @@ impl relm4::Component for Calendar {
             title.add_controller(hover);
         }
         let switch = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).css_classes(["segmented"]).build();
-        let prev = uuob_kit_gtk::icon_btn("left", 22, "Previous");
-        let today = uuob_kit_gtk::btn("Today", None, &["sm"]);
-        today.set_valign(gtk::Align::Center);
-        let next = uuob_kit_gtk::icon_btn("right", 22, "Next");
+        // ‹ Today ›: on the header row's right end, before the + (P31); a narrow window has no room
+        // there beside the centred views, so there it stays on the title row.
+        let make_nav = || {
+            let prev = uuob_kit_gtk::icon_btn("left", 22, "Previous");
+            let today = uuob_kit_gtk::btn("Today", None, &["sm"]);
+            today.set_valign(gtk::Align::Center);
+            let next = uuob_kit_gtk::icon_btn("right", 22, "Next");
+            for (b, which) in [(&prev, -1), (&today, 0), (&next, 1)] {
+                let tx = sender.clone();
+                b.connect_clicked(move |_| tx.input(if which == 0 { Msg::Today } else { Msg::Move(which) }));
+            }
+            let nav = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).build();
+            nav.append(&prev);
+            nav.append(&today);
+            nav.append(&next);
+            nav
+        };
+        let nav_top = make_nav();
+        let nav = make_nav();
+        nav.set_visible(false);
         let newb = uuob_kit_gtk::plus_button("New event");
-        for (b, which) in [(&prev, 0), (&today, 1), (&next, 2), (&newb, 3)] {
+        {
             let tx = sender.clone();
-            b.connect_clicked(move |_| {
-                tx.input(match which {
-                    0 => Msg::Move(-1),
-                    1 => Msg::Today,
-                    2 => Msg::Move(1),
-                    _ => Msg::NewEvent(String::new(), None, None),
-                })
-            });
+            newb.connect_clicked(move |_| tx.input(Msg::NewEvent(String::new(), None, None)));
         }
-        let nav = gtk::Box::builder().spacing(2).valign(gtk::Align::Center).build();
-        nav.append(&prev);
-        nav.append(&today);
-        nav.append(&next);
-        // The title row: the title and its own ‹ Today ›. The views (centred) and the + go up on
-        // the header row, the kit's (P25), in every window.
+        // The title row: the title (and, narrow, ‹ Today ›). The views (centred), ‹ Today › and the +
+        // go up on the header row, the kit's (P25, P31).
         let top = gtk::Grid::builder().column_spacing(14).row_spacing(8).css_classes(["cal-header", "page-toolbar"]).build();
         // At the row's top, where every app's title is. In a box: a label straight in the grid
         // sizes the row by its baseline (48, not the title's 40) and the buttons sat 4 low.
@@ -1984,7 +1989,7 @@ impl relm4::Component for Calendar {
         top.attach(&nav, 1, 0, 1, 1);
         let heads = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let allday = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let hours = gtk::DrawingArea::builder().width_request(56).content_height((HOUR * 24.0) as i32).build();
+        let hours = gtk::DrawingArea::builder().width_request(48).content_height((HOUR * 24.0) as i32).build();
         let columns = gtk::Box::builder().homogeneous(true).hexpand(true).build();
         let grid_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         grid_row.append(&hours);
@@ -2011,13 +2016,29 @@ impl relm4::Component for Calendar {
         page.add_css_class("cal-page");
         // The calendars on the left, the calendar on the right, under the kit's header row.
         let scaffold = uuob_kit_gtk::SidebarScaffold::new("calendar", &side, &page);
+        // The update (when there is one) after the toggle, as in every app: at the right end, next to
+        // ‹ Today ›, it would crowd out the centred views below about 1130.
         scaffold.set_header(&uuob_kit_gtk::update_button(FEED, info.version.clone()));
         scaffold.set_footer(&settings);
         scaffold.set_center(&switch);
-        scaffold.set_end(&newb);
+        // The header row's right end: ‹ Today ›, the +.
+        let end = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+        end.append(&nav_top);
+        end.append(&newb);
+        scaffold.set_end(&end);
+        // ‹ Today › on the header row needs about 770 of content beside the centred views (and the
+        // sidebar may take 220): under 1000 it goes back to the title row, before the header clips.
+        // One breakpoint is active at a time, the last added that matches: the narrow one, after this,
+        // moves ‹ Today › too.
+        let nav_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 1000sp").expect("condition"));
+        nav_bp.add_setter(&nav_top, "visible", Some(&false.to_value()));
+        nav_bp.add_setter(&nav, "visible", Some(&true.to_value()));
+        root.add_breakpoint(nav_bp);
         // Narrow windows: the phones' own views (Day, 3 days, Month).
         let narrow_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("condition"));
         narrow_bp.add_setter(&main_col, "css-classes", Some(&["cal-main", "narrow"].to_value()));
+        narrow_bp.add_setter(&nav_top, "visible", Some(&false.to_value()));
+        narrow_bp.add_setter(&nav, "visible", Some(&true.to_value()));
         let tx = sender.clone();
         narrow_bp.connect_apply(move |_| tx.input(Msg::Show("narrow".into())));
         let tx = sender.clone();

@@ -2,6 +2,7 @@ package app.uuob.calendar
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -732,14 +733,7 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
       autoSize = if (wide) null else TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = titleSize),
     )
   }
-  val nav = @Composable { atEdge: Boolean ->
-    // 12 apart, so each round button keeps a full 48 to tap; the › glyph on the page edge when it ends the row.
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      IconBtn("left", { model.move(-1) }, description = "Previous")
-      Btn("Today", { model.cursor = today() }, small = true)
-      IconBtn("right", { model.move(1) }, description = "Next", edge = if (atEdge) Edge.End else Edge.None)
-    }
-  }
+  val nav = @Composable { atEdge: Boolean -> TodayNav(model, atEdge) }
   val vs = s.arr("views")
   val switch = @Composable { Segmented(vs.map { it.optString("name") }, vs.indexOfFirst { it.optString("id") == s.optString("view") }, compact = narrow) { model.show(vs[it].optString("id")) } }
   val new = @Composable { PlusButton({ model.newEventOn(null) }, "New event") }
@@ -776,6 +770,49 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
   }
 }
 
+/**
+ * ‹ Today › (P31): each arrow's glyph 6 from the Today pill, and each arrow tapped in a 48 square that starts at the
+ * pill's edge and grows outward, so it never takes Today's taps. The group is as wide as what shows, ‹'s glyph to
+ * ›'s, so with `atEdge` the › glyph ends on the page edge, under the + (its square then reaches past that edge,
+ * and on a phone partly off the screen). Otherwise (a row goes on after it) it also holds ›'s whole square.
+ * ‹'s square is always inside it, so it never covers what comes before.
+ */
+@Composable
+private fun TodayNav(model: CalendarModel, atEdge: Boolean) {
+  // How far each chevron's ink sits inside its 22 glyph box, on the side facing Today.
+  val inLeft = inkShift("left", 22.dp, 22.dp, Edge.End)
+  val inRight = -inkShift("right", 22.dp, 22.dp, Edge.Start)
+  val arrow = @Composable { icon: String, description: String, towardEnd: Boolean, onClick: () -> Unit ->
+    // The glyph's ink 6 from the square's inner edge (the pill's edge); the drawing may reach past the square.
+    val shift = if (towardEnd) 6.dp - inRight else -(6.dp - inLeft)
+    Box(
+      Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+      contentAlignment = if (towardEnd) Alignment.CenterStart else Alignment.CenterEnd,
+    ) { Icon24(icon, Modifier.offset(x = shift), size = 22.dp, tint = Tokens.text2) }
+  }
+  androidx.compose.ui.layout.Layout(
+    contents = listOf(
+      { arrow("left", "Previous", false) { model.move(-1) } },
+      { Btn("Today", { model.cursor = today() }, small = true) },
+      { arrow("right", "Next", true) { model.move(1) } },
+    ),
+  ) { (l, t, r), cs ->
+    val free = cs.copy(minWidth = 0, minHeight = 0)
+    val lp = l.first().measure(free); val tp = t.first().measure(free); val rp = r.first().measure(free)
+    // What shows beside the pill on the › side: 6, then the chevron's ink.
+    val inkW = (22.dp - inLeft - inRight).roundToPx()
+    val gap = 6.dp.roundToPx()
+    val startRoom = lp.width                                 // ‹'s whole square, inside the group
+    val endRoom = if (atEdge) gap + inkW else rp.width       // to ›'s ink, or its whole square
+    val h = maxOf(tp.height, 40.dp.roundToPx())
+    layout(startRoom + tp.width + endRoom, h) {
+      lp.place(0, (h - lp.height) / 2)
+      tp.place(startRoom, (h - tp.height) / 2)
+      rp.place(startRoom + tp.width, (h - rp.height) / 2)
+    }
+  }
+}
+
 /** `color-mix(in srgb, a p%, b)`. */
 private fun mix(a: Color, p: Float, b: Color) = Color(a.red * p + b.red * (1 - p), a.green * p + b.green * (1 - p), a.blue * p + b.blue * (1 - p), 1f)
 
@@ -805,7 +842,14 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
   val scroll = rememberScrollState()
   val density = LocalDensity.current
   LaunchedEffect(s.optString("view"), s.optString("cursor")) { scroll.scrollTo(with(density) { (HOUR * 7.5f).roundToPx() }) }
-  val gutter = 56.dp
+  // The hour column (P31): its labels ("9:00", or "9 AM" in 12-hour time, from the client's hourLabel) left-aligned on
+  // the page edge (the menu glyph's and the switcher's), the grid 6 past the widest of them ("all-day" and the hours,
+  // as this font size draws them).
+  val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+  val labels = remember(UuobSettings.hour12) { (1..23).map { app.uuob.client.hourLabel(it.toLong(), UuobSettings.hour12) } + "all-day" }
+  val labelStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 11.sp)
+  val widest = labels.maxOf { measurer.measure(it, labelStyle).size.width }
+  val gutter = with(density) { widest.toDp() } + 6.dp
   val red = Colors.of("red")
   Row(Modifier.fillMaxWidth()) {
     Spacer(Modifier.width(gutter))
@@ -825,7 +869,7 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
   }
   // The all-day row.
   Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-    Text("all-day", fontSize = 11.sp, color = Tokens.text3, textAlign = TextAlign.End, modifier = Modifier.width(gutter).padding(top = 6.dp, end = 8.dp))
+    Text("all-day", fontSize = 11.sp, color = Tokens.text3, maxLines = 1, softWrap = false, modifier = Modifier.width(gutter).padding(top = 6.dp))
     cols.forEach { c ->
       Column(Modifier.weight(1f).fillMaxHeight().drawBehind { drawLine(Color.Gray.copy(alpha = 0.15f), Offset(0f, 0f), Offset(0f, size.height), 1f) }.padding(horizontal = 2.dp, vertical = 3.dp).heightIn(min = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         c.arr("allDay").forEach { p ->
@@ -849,7 +893,7 @@ private fun WeekView(model: CalendarModel, s: JSONObject) {
   Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
     Column(Modifier.width(gutter)) {
       for (h in 0 until 24) Box(Modifier.height(HOUR).fillMaxWidth()) {
-        if (h > 0) Text(app.uuob.client.friendlyTime("%02d:00".format(h), UuobSettings.hour12), fontSize = 11.sp, color = Tokens.text3, maxLines = 1, modifier = Modifier.align(Alignment.TopEnd).offset(y = (-7).dp).padding(end = 8.dp))
+        if (h > 0) Text(labels[h - 1], fontSize = 11.sp, color = Tokens.text3, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.TopStart).offset(y = (-7).dp))
       }
     }
     cols.forEach { c -> DayColumn(model, c, s.optInt("nowMinute"), Modifier.weight(1f)) }

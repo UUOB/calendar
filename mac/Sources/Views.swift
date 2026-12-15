@@ -3,6 +3,10 @@
 
 import SwiftUI
 
+/// The hours' column on the left of the week and day views (and the room the
+/// all-day label and the weekday row leave for it): 48, labels right-aligned.
+let gutter: CGFloat = 48
+
 struct CalendarView: View {
     @Bindable var model: CalendarModel
     @Bindable var updater: Updater
@@ -68,7 +72,7 @@ struct CalendarView: View {
 extension CalendarView {
     /// How many days fit in the page's width `w`: each column at least 96 points, after the hours on the left.
     func fit(_ w: CGFloat) {
-        let n = max(1, Int((w - 56) / 96))
+        let n = max(1, Int((w - gutter) / 96))
         let next = n >= 7 ? nil : n
         if model.fit != next { model.fit = next }
     }
@@ -129,17 +133,25 @@ struct CalRow: View {
         HStack(spacing: SidebarMetrics.gap) {
             Button { model.toggleCal(c.id) } label: { Check(on: !c.hidden.bool, ring: Palette.color(c.color.string), size: 18).frame(width: SidebarMetrics.icon) }
                 .buttonStyle(PressStyle()).uuobHint("\(c.hidden.bool ? "Show" : "Hide") \(c.name.string)")
+            // Fills the row itself: a Spacer after it would cost the stack's 10 of spacing too.
             Text(c.name.string).font(.system(size: 14, weight: .medium)).lineLimit(1)
-            Spacer(minLength: 0)
-            if c.subscribed.bool { Ico("link", size: 13).foregroundStyle(Look.text3).uuobHint("Subscribed to a link") }
-            if c.shared.bool { Ico("people", size: 13).foregroundStyle(Look.text3).uuobHint(c.note.string) }
-            Button { model.calSheet = c } label: { Ico("edit", size: 14) }
-                .buttonStyle(IconButtonStyle()).frame(width: 26, height: 26).opacity(hover ? 1 : 0)
-                .uuobHint(c.from.isNull ? "Edit" : "About this calendar")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // Edit takes the marks' place only while hovered, so the name has the room otherwise.
+            if hover {
+                Button { model.calSheet = c } label: { Ico("edit", size: 14) }
+                    .buttonStyle(IconButtonStyle()).frame(width: 26, height: 26)
+                    .uuobHint(c.from.isNull ? "Edit" : "About this calendar")
+            } else {
+                if c.subscribed.bool { Ico("link", size: 13).foregroundStyle(Look.text3).uuobHint("Subscribed to a link") }
+                if c.shared.bool { Ico("people", size: 13).foregroundStyle(Look.text3).uuobHint(c.note.string) }
+            }
         }
-        .padding(.leading, SidebarMetrics.inset).padding(.trailing, 3).frame(height: SidebarMetrics.row)
+        .padding(.leading, SidebarMetrics.inset).padding(.trailing, hover ? 3 : SidebarMetrics.inset).frame(height: SidebarMetrics.row)
         .background(hover ? Look.hover : .clear, in: RoundedRectangle(cornerRadius: SidebarMetrics.radius, style: .continuous))
         .onHover { hover = $0 }
+        // The button is gone until hovered; VoiceOver still reaches it here.
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: c.from.isNull ? "Edit" : "About this calendar") { model.calSheet = c }
     }
 }
 
@@ -176,8 +188,8 @@ struct DateTitle: View {
     }
 }
 
-/// The title row (the month, ‹ Today ›) and, on the window buttons' line,
-/// the view switcher in the middle and the update button and + at the right.
+/// The title row (the month alone) and, on the window buttons' line, the
+/// view switcher in the middle and the update button, ‹ Today › and + at the right.
 struct Header: View {
     @Bindable var model: CalendarModel
     @Bindable var updater: Updater
@@ -186,19 +198,20 @@ struct Header: View {
     var compact = false
 
     var body: some View {
-        let nav = HStack(spacing: 2) {
-            IconButton("left", help: "Previous") { model.move(-1) }
-            Button("Today") { model.cursor = today() }.buttonStyle(UuobButton(small: true)).fixedSize()
-            IconButton("right", help: "Next") { model.move(1) }
-        }.fixedSize()
-        HStack(spacing: 12) { DateTitle(s: s); Spacer(minLength: 0); nav }
+        HStack(spacing: 12) { DateTitle(s: s); Spacer(minLength: 0) }
             // Denser than other pages' 16: the week's own header row follows at once.
             .padding(.bottom, compact ? 8 : 10)
             .uuobToolbar {
                 Segmented(s.views.array.map { ($0.id, $0.name.string) }, selected: s.view.string) { model.show($0) }.fixedSize()
             } trailing: {
+                // On the top row's right end: the update button, ‹ Today ›, the +.
                 HStack(spacing: 8) {
                     UpdateButton(updater: updater)
+                    HStack(spacing: 4) {
+                        IconButton("left", help: "Previous") { model.move(-1) }
+                        Button("Today") { model.cursor = today() }.fixedSize()
+                        IconButton("right", help: "Next") { model.move(1) }
+                    }
                     PlusButton(help: "New event") { model.newEventOn(nil) }
                 }
             }
@@ -217,7 +230,7 @@ struct WeekView: View {
         VStack(spacing: 0) {
             // The days.
             HStack(spacing: 0) {
-                Color.clear.frame(width: 56, height: 1)
+                Color.clear.frame(width: gutter, height: 1)
                 ForEach(cols, id: \.dateId) { col in
                     let today = col.today.bool
                     Button {
@@ -243,8 +256,8 @@ struct WeekView: View {
             }
             // The all-day row.
             HStack(alignment: .top, spacing: 0) {
-                // The padding inside the 56 the hours take, so the columns line up.
-                Text("all-day").font(.system(size: 11)).foregroundStyle(Look.text3).padding(.trailing, 8).padding(.top, 6).frame(width: 56, alignment: .trailing)
+                // The padding inside the `gutter` the hours take, so the columns line up.
+                Text("all-day").font(.system(size: 11)).foregroundStyle(Look.text3).padding(.trailing, 8).padding(.top, 6).frame(width: gutter, alignment: .trailing)
                 ForEach(cols, id: \.dateId) { col in
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(col.allDay.array, id: \.keyId) { p in AllDayPill(model: model, p: p) }
@@ -284,14 +297,14 @@ struct Hours: View {
                 ZStack(alignment: .topTrailing) {
                     Color.clear
                     if h > 0 {
-                        Text(friendlyTime(time: hhmm(h * 60), hour12: hour12)).font(.system(size: 11)).foregroundStyle(Look.text3)
+                        Text(hourLabel(hour: Int64(h), hour12: hour12)).font(.system(size: 11)).foregroundStyle(Look.text3)
                             .lineLimit(1).fixedSize().offset(y: -7).padding(.trailing, 8)
                     }
                 }
                 .frame(height: HOUR).id("h\(h)")
             }
         }
-        .frame(width: 56)
+        .frame(width: gutter)
     }
 }
 
