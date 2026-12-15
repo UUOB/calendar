@@ -190,18 +190,29 @@ struct DateTitle: View {
 
 /// The title row (the month alone) and, on the window buttons' line, the
 /// view switcher in the middle and the update button, ‹ Today › and + at the right.
+/// With the sidebar open in a wide window the month goes on that line too,
+/// and the title row is gone (`uuobTitleOnBar`).
 struct Header: View {
     @Bindable var model: CalendarModel
     @Bindable var updater: Updater
     let s: J
     /// A narrow window: a smaller title.
     var compact = false
+    @Environment(\.uuobTitleOnBar) private var onBar
 
     var body: some View {
-        HStack(spacing: 12) { DateTitle(s: s); Spacer(minLength: 0) }
-            // Denser than other pages' 16: the week's own header row follows at once.
-            .padding(.bottom, compact ? 8 : 10)
+        Group {
+            if onBar {
+                Color.clear.frame(height: 0)
+            } else {
+                HStack(spacing: 12) { DateTitle(s: s); Spacer(minLength: 0) }
+                    // Denser than other pages' 16: the week's own header row follows at once.
+                    .padding(.bottom, compact ? 8 : 10)
+            }
+        }
             .uuobToolbar {
+                DateTitle(s: s)
+            } center: {
                 Segmented(s.views.array.map { ($0.id, $0.name.string) }, selected: s.view.string) { model.show($0) }.fixedSize()
             } trailing: {
                 // On the top row's right end: the update button, ‹ Today ›, the +.

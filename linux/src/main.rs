@@ -1322,23 +1322,21 @@ impl Calendar {
         // As on the card: the title big and without a box, the calendar under it, then rows with icons.
         let col = form();
         col.set_spacing(0);
-        // The kit's editor frame (as `edit_sheet`): the title and ✕ on one line, no header bar.
+        // The kit's editor frame (as `edit_sheet`): its top and its 20 sides, so ✕ sits in the corner.
         col.set_margin_top(uuob_kit_gtk::SHEET_TOP);
+        col.set_margin_start(20);
+        col.set_margin_end(20);
         let d = adw::Dialog::builder().content_width(460).build();
-        let head = gtk::Box::builder().spacing(4).build();
         let title = gtk::Entry::builder().placeholder_text("New event").text(s(&ed.borrow(), "title")).hexpand(true).css_classes(["sheet-title-edit"]).build();
-        head.append(&title);
         let close = uuob_kit_gtk::icon_btn("close", 19, "Cancel (Esc)");
-        close.add_css_class("edge-end");
-        close.set_margin_top(2);
         {
             let d = d.clone();
             close.connect_clicked(move |_| {
                 d.close();
             });
         }
-        head.append(&close);
-        col.append(&head);
+        // The kit's head: the title lower, ✕ in the sheet's corner (P34).
+        col.append(&uuob_kit_gtk::sheet_head(&title, &[], Some(&close)));
         let cals: Vec<Value> = arr(&self.screen["calendars"]).into_iter().filter(|c| c["canEdit"] == json!(true) || c["id"] == ed.borrow()["calendar"]).collect();
         let cal_line = gtk::Box::builder().spacing(4).css_classes(["cal-line"]).margin_bottom(8).build();
         let dot = gtk::Box::builder().valign(gtk::Align::Center).css_classes(["dot"]).build();
@@ -2026,19 +2024,33 @@ impl relm4::Component for Calendar {
         end.append(&nav_top);
         end.append(&newb);
         scaffold.set_end(&end);
-        // ‹ Today › on the header row needs about 770 of content beside the centred views (and the
-        // sidebar may take 220): under 1000 it goes back to the title row, before the header clips.
-        // One breakpoint is active at a time, the last added that matches: the narrow one, after this,
-        // moves ‹ Today › too.
-        let nav_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 1000sp").expect("condition"));
-        nav_bp.add_setter(&nav_top, "visible", Some(&false.to_value()));
-        nav_bp.add_setter(&nav, "visible", Some(&true.to_value()));
-        root.add_breakpoint(nav_bp);
+        // The month on the header row while the sidebar is open and there is room (P33): then its own
+        // row goes, and the week's day row starts where the title row did.
+        let title_up = Rc::new(Cell::new(false));
+        {
+            let (top, title_up) = (top.clone(), title_up.clone());
+            scaffold.set_bar_title(&title, &title_box, move |up| {
+                title_up.set(up);
+                top.set_visible(!up);
+            });
+        }
+        // ‹ Today › on the header row with the month (its title row is gone then), else from a 1000 wide
+        // window, before the header row clips; narrower, on the title row.
+        {
+            let (nav_top, nav) = (nav_top.clone(), nav.clone());
+            page.add_tick_callback(move |p, _| {
+                let wide = p.root().map_or(0, |r| r.width());
+                let up = title_up.get() || wide >= 1000;
+                if wide > 0 && nav_top.is_visible() != up {
+                    nav_top.set_visible(up);
+                    nav.set_visible(!up);
+                }
+                glib::ControlFlow::Continue
+            });
+        }
         // Narrow windows: the phones' own views (Day, 3 days, Month).
         let narrow_bp = adw::Breakpoint::new(adw::BreakpointCondition::parse("max-width: 720sp").expect("condition"));
         narrow_bp.add_setter(&main_col, "css-classes", Some(&["cal-main", "narrow"].to_value()));
-        narrow_bp.add_setter(&nav_top, "visible", Some(&false.to_value()));
-        narrow_bp.add_setter(&nav, "visible", Some(&true.to_value()));
         let tx = sender.clone();
         narrow_bp.connect_apply(move |_| tx.input(Msg::Show("narrow".into())));
         let tx = sender.clone();
