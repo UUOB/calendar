@@ -774,17 +774,16 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
       new()
     }
   } else {
-    // A phone, or a tablet page squeezed by its sidebar (P30): the title row (the menu, the title, the +), then the
-    // switcher with ‹ Today › at its end. A long month shrinks rather than running into the +.
+    // A phone, or a tablet page squeezed by its sidebar: as on a computer, the switcher centred on the top row (the menu, the
+    // switcher, the +), then the month with ‹ Today › at its end. A long month shrinks rather than running into it.
     Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Row(Modifier.fillMaxWidth().heightIn(min = TitleRowHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         leadBtn()
-        titleText(titleMod.weight(1f))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { switch() }
         new()
       }
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        switch()
-        Spacer(Modifier.weight(1f))
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        titleText(Modifier.weight(1f))
         nav(true)
       }
     }
@@ -792,24 +791,18 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
 }
 
 /**
- * ‹ Today › (P31): each arrow's glyph 6 from the Today pill, and each arrow tapped in a 48 square that starts at the
- * pill's edge and grows outward, so it never takes Today's taps. The group is as wide as what shows, ‹'s glyph to
- * ›'s, so with `atEdge` the › glyph ends on the page edge, under the + (its square then reaches past that edge,
- * and on a phone partly off the screen). Otherwise (a row goes on after it) it also holds ›'s whole square.
- * ‹'s square is always inside it, so it never covers what comes before.
+ * ‹ Today ›, as on a computer: each arrow an 18 glyph in the middle of a 32 square, 4 from the Today pill, and tapped
+ * in a 48 square that starts at the pill's edge and grows outward, so it never takes Today's taps. With `atEdge` the
+ * group ends at ›'s 32 square (its tap square reaches past the page edge); otherwise it holds ›'s whole tap square.
  */
 @Composable
 private fun TodayNav(model: CalendarModel, atEdge: Boolean) {
-  // How far each chevron's ink sits inside its 22 glyph box, on the side facing Today.
-  val inLeft = inkShift("left", 22.dp, 22.dp, Edge.End)
-  val inRight = -inkShift("right", 22.dp, 22.dp, Edge.Start)
   val arrow = @Composable { icon: String, description: String, towardEnd: Boolean, onClick: () -> Unit ->
-    // The glyph's ink 6 from the square's inner edge (the pill's edge); the drawing may reach past the square.
-    val shift = if (towardEnd) 6.dp - inRight else -(6.dp - inLeft)
+    // The glyph's middle 4 + 16 from the pill's edge.
     Box(
       Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
       contentAlignment = if (towardEnd) Alignment.CenterStart else Alignment.CenterEnd,
-    ) { Icon24(icon, Modifier.offset(x = shift), size = 22.dp, tint = Tokens.text2) }
+    ) { Icon24(icon, Modifier.offset(x = if (towardEnd) 11.dp else (-11).dp), size = 18.dp, tint = Tokens.text2) }
   }
   androidx.compose.ui.layout.Layout(
     contents = listOf(
@@ -820,11 +813,8 @@ private fun TodayNav(model: CalendarModel, atEdge: Boolean) {
   ) { (l, t, r), cs ->
     val free = cs.copy(minWidth = 0, minHeight = 0)
     val lp = l.first().measure(free); val tp = t.first().measure(free); val rp = r.first().measure(free)
-    // What shows beside the pill on the › side: 6, then the chevron's ink.
-    val inkW = (22.dp - inLeft - inRight).roundToPx()
-    val gap = 6.dp.roundToPx()
-    val startRoom = lp.width                                 // ‹'s whole square, inside the group
-    val endRoom = if (atEdge) gap + inkW else rp.width       // to ›'s ink, or its whole square
+    val startRoom = lp.width                                            // ‹'s whole tap square, inside the group
+    val endRoom = if (atEdge) (4 + 32).dp.roundToPx() else rp.width     // to ›'s 32 square, or its whole tap square
     val h = maxOf(tp.height, 40.dp.roundToPx())
     layout(startRoom + tp.width + endRoom, h) {
       lp.place(0, (h - lp.height) / 2)
