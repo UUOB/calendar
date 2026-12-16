@@ -152,9 +152,15 @@ fn tint_hex(name: &str) -> String {
     format!("#{:02x}{:02x}{:02x}", (r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8)
 }
 
-/// The page colour (`--bg`), for what the event blocks mix with.
-fn page_rgb() -> (f64, f64, f64) {
-    if adw::StyleManager::default().is_dark() { (0.043, 0.043, 0.051) } else { (0.961, 0.961, 0.969) }
+/// The page colour (the kit's `window_bg_color`, so it follows Light, Dark and OLED),
+/// for what the event blocks mix with and the edge that lifts a stacked one off the page.
+fn page_rgb(w: &gtk::DrawingArea) -> (f64, f64, f64) {
+    #[allow(deprecated)]
+    match w.style_context().lookup_color("window_bg_color") {
+        Some(c) => (c.red() as f64, c.green() as f64, c.blue() as f64),
+        None if adw::StyleManager::default().is_dark() => (0.11, 0.11, 0.118),
+        None => (0.961, 0.961, 0.969),
+    }
 }
 
 /// A task with a date, from Tasks: a hollow tick and its title.
@@ -230,11 +236,20 @@ fn clear(b: &impl IsA<gtk::Widget>) {
 }
 
 /// Where an event's block is in a column `wd` wide: x, y, width, height.
+/// Stacked like sheets of paper, as on the phone and the Mac: later events on
+/// top, shifted right by how many are still on (`depth`), and moved down past
+/// the titles they would cover, as far as their length allows (`shift`, from the core).
 fn block_rect(b: &Value, wd: f64) -> (f64, f64, f64, f64) {
     let (st, en) = (b["start"].as_f64().unwrap_or(0.0), b["end"].as_f64().unwrap_or(0.0));
-    let (lane, lanes) = (b["lane"].as_f64().unwrap_or(0.0), b["lanes"].as_f64().unwrap_or(1.0).max(1.0));
-    let h = ((en - st) / 60.0 * HOUR - 2.0).max(22.0);
-    (lane / lanes * wd + 2.0, st / 60.0 * HOUR + 1.0, wd / lanes - 4.0, h)
+    let (depth, shift) = (b["depth"].as_f64().unwrap_or(0.0), b["shift"].as_f64().unwrap_or(0.0));
+    let full = (en - st) / 60.0 * HOUR - 2.0;
+    // About 14 a level at first, every level still distinct, never past 55% of the column.
+    let cap = wd * 0.55;
+    let indent = if cap > 0.0 { cap * (1.0 - (-14.0 * depth / cap).exp()) } else { 0.0 };
+    let h = (full - shift).max(22.0);
+    // Kept inside the day.
+    let y = (st / 60.0 * HOUR + 1.0 + shift).min(HOUR * 24.0 - h);
+    (indent + 2.0, y, (wd - indent - 4.0).max(8.0), h)
 }
 
 fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
@@ -248,7 +263,7 @@ fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-/// One day of the hour grid, drawn: hour lines, the events side by side, the
+/// One day of the hour grid, drawn: hour lines, the events stacked, the
 /// tasks with a time, the line for now. A click opens an event; dragging on
 /// an empty part makes one (a finger rests first, so scrolling never does).
 fn day_column(col: Value, now_minute: i64, hour12: bool, sender: &ComponentSender<Calendar>) -> gtk::DrawingArea {
@@ -267,6 +282,12 @@ fn day_column(col: Value, now_minute: i64, hour12: bool, sender: &ComponentSende
                 cr.rectangle(0.0, 0.0, wd, ht as f64);
                 let _ = cr.fill();
             }
+            // Every other hour a barely-there band, so the eye keeps its place (as on Mac and Android).
+            cr.set_source_rgba(fr, fgc, fb, 0.008);
+            for h in (0..24).step_by(2) {
+                cr.rectangle(0.0, h as f64 * HOUR, wd, HOUR);
+            }
+            let _ = cr.fill();
             // Hour and column lines in the kit's line token (`uuob_line`, P22), as every divider.
             #[allow(deprecated)]
             let line = a.style_context().lookup_color("uuob_line").unwrap_or(gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), 0.11));
@@ -293,8 +314,22 @@ fn day_column(col: Value, now_minute: i64, hour12: bool, sender: &ComponentSende
                 let join = b["join"] == json!(true);
                 let shade = uuob_kit_gtk::tint(uuob_kit_gtk::TintKind::of(b));
                 let tint = shade.fill;
-                let (pr, pg, pb) = page_rgb();
+                let (pr, pg, pb) = page_rgb(a);
                 let mixed = |a: f64| (r * a + pr * (1.0 - a), g * a + pg * (1.0 - a), bl * a + pb * (1.0 - a));
+                // One on top of another: a soft shadow and a thin edge of the page lift it off.
+                // The edge first, then the shadow just below it, so the edge does not cover it.
+                if b["depth"].as_i64().unwrap_or(0) > 0 {
+                    cr.set_source_rgb(pr, pg, pb);
+                    rounded(cr, x - 1.0, y - 1.0, bw + 2.0, bh + 2.0, 8.0);
+                    let _ = cr.fill();
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.25);
+                    rounded(cr, x - 1.0, y + 2.0, bw + 2.0, bh + 1.0, 8.0);
+                    let _ = cr.fill();
+                    // The block itself on plain page again, so a faded (past or declined) one is no darker for the shadow.
+                    cr.set_source_rgb(pr, pg, pb);
+                    rounded(cr, x, y, bw, bh, 7.0);
+                    let _ = cr.fill();
+                }
                 cr.save().ok();
                 rounded(cr, x, y, bw, bh, 7.0);
                 cr.clip();

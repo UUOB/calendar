@@ -1,6 +1,7 @@
 // Calendar's window: the calendars on the left, the header, then the week
 // (the hour grid) or the month, as Calendar.svelte laid them out.
 
+import AppKit
 import SwiftUI
 
 /// The hours' column on the left of the week and day views (and the room the
@@ -39,6 +40,11 @@ struct CalendarView: View {
                 .onKeyPress(.leftArrow) { model.move(-1); return .handled }
                 .onKeyPress(.rightArrow) { model.move(1); return .handled }
                 .onKeyPress("t") { model.cursor = today(); return .handled }
+                .onKeyPress(.escape) {
+                    guard model.spread != nil else { return .ignored }
+                    model.fold()
+                    return .handled
+                }
             }
         } footer: {
             SettingsFoot { model.settingsOpen = true }
@@ -235,36 +241,54 @@ struct WeekView: View {
     @Bindable var model: CalendarModel
     let s: J
 
+    @State private var wheel: Any?
+
     var body: some View {
+        GeometryReader { geo in
+            grid(total: max(0, geo.size.width - gutter))
+        }
+        // A two-finger swipe sideways in a day spreads it out.
+        .onAppear {
+            wheel = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [model] e in
+                MainActor.assumeIsolated { model.wheel(e) } ? nil : e
+            }
+        }
+        .onDisappear { if let wheel { NSEvent.removeMonitor(wheel) }; wheel = nil }
+    }
+
+    private func grid(total: CGFloat) -> some View {
         let cols = s.columns.array
-        let dayView = s.dayView.string
-        VStack(spacing: 0) {
+        let base = total / CGFloat(max(1, cols.count))
+        return VStack(spacing: 0) {
             // The days.
             HStack(spacing: 0) {
                 Color.clear.frame(width: gutter, height: 1)
                 ForEach(cols, id: \.dateId) { col in
                     let today = col.today.bool
+                    // A click on the date spreads that day out, its events side by side (again: back).
                     Button {
-                        if cols.count > 1 && dayView != s.view.string { model.day(col.date.string) }
+                        model.spreadDay(col)
                     } label: {
                         // The weekday and the date; just the date when the column is too narrow (never a letter a line).
-                        let number = Text("\(col.day.int)").font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(today ? .white : Look.text)
-                            .frame(width: 28, height: 28).background(today ? Palette.color("red") : .clear, in: Circle())
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                                Text(col.weekday.string.uppercased()).font(.system(size: 13, weight: .medium)).tracking(0.3)
-                                    .foregroundStyle(today ? Palette.color("red") : Look.text2).lineLimit(1).fixedSize()
-                                number
-                            }
-                            number
+                        // The weekday folds away in place rather than being swapped out, so while days
+                        // widen and narrow it doesn't fly in from the window's edge.
+                        let wide = base >= 84
+                        HStack(alignment: .firstTextBaseline, spacing: wide ? 5 : 0) {
+                            Text(col.weekday.string.uppercased()).font(.system(size: 13, weight: .medium)).tracking(0.3)
+                                .foregroundStyle(today ? Palette.color("red") : Look.text2).lineLimit(1).fixedSize()
+                                .frame(width: wide ? nil : 0, alignment: .trailing).clipped().opacity(wide ? 1 : 0)
+                            Text("\(col.day.int)").font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(today ? .white : Look.text)
+                                .frame(width: 28, height: 28).background(today ? Palette.color("red") : .clear, in: Circle())
                         }
                         // A Mac's weekday row: 34 high.
                         .frame(maxWidth: .infinity, minHeight: 34).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .opacity(1 - 0.5 * model.recede(col.date.string))
                 }
             }
+            .clipped()
             // The all-day row.
             HStack(alignment: .top, spacing: 0) {
                 // The padding inside the `gutter` the hours take, so the columns line up.
@@ -275,6 +299,7 @@ struct WeekView: View {
                         ForEach(col.tasksAllDay.array, id: \.titleId) { t in TaskMark(title: t.title.string) { model.open(t.key.string) } }
                     }
                     .padding(.horizontal, 2).padding(.vertical, 3)
+                    .opacity(1 - 0.5 * model.recede(col.date.string))
                     .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
                     .overlay(alignment: .leading) { Rectangle().fill(Look.line).frame(width: 1) }
                 }
@@ -285,8 +310,11 @@ struct WeekView: View {
                 ScrollView(.vertical) {
                     HStack(alignment: .top, spacing: 0) {
                         Hours(hour12: model.settings.hour12)
-                        ForEach(cols, id: \.dateId) { col in
-                            DayColumn(model: model, col: col, nowMinute: s.nowMinute.int)
+                        ForEach(Array(cols.enumerated()), id: \.element.dateId) { i, col in
+                            // The day spread out lies over its neighbours.
+                            DayColumn(model: model, col: col, nowMinute: s.nowMinute.int, colX: CGFloat(i) * base, gridW: total)
+                                .frame(width: base)
+                                .zIndex(model.shownSpread?.date == col.date.string ? 1 : 0)
                         }
                     }
                     .frame(height: HOUR * 24)
@@ -296,6 +324,137 @@ struct WeekView: View {
                 .onAppear { proxy.scrollTo("h7", anchor: .top) }
             }
         }
+        // The days that can spread: overlapping events that get lanes of about 90 side by side;
+        // and in a narrow day, a single lane too when the sheet can be wider than the day
+        // and about as wide as a stacked sheet (else spreading only narrows it).
+        // A spread day that is no longer shown, or has lost its events, is let go.
+        .onChange(of: spreadable(cols, total: total, base: base), initial: true) { _, days in
+            model.spreadable = days
+            if let sp = model.spread, !days.contains(sp.date) { model.spread = nil; model.wheelSwipe = nil }
+        }
+    }
+
+    private func spreadable(_ cols: [J], total: CGFloat, base: CGFloat) -> [String] {
+        cols.filter { (col: J) -> Bool in
+            let lanes = CGFloat(col.timed.array.map { $0.lanes.double }.max() ?? 0)
+            guard lanes > 0 else { return false }
+            let sw = min(total - 20 - model.spreadRuler, max(base, lanes * 130))
+            if lanes >= 2 && sw / lanes >= 90 { return true }
+            // A single day (Day view) has nothing to widen into.
+            return cols.count > 1 && sw > base && sw / lanes >= base * 0.8
+        }.map(\.date.string)
+    }
+}
+
+extension CalendarModel {
+    /// How far a drag or swipe goes to spread events all the way, in points.
+    static let spreadTravel: CGFloat = 110
+
+    /// The time column down a spread-out day's sheet (wider for "10 AM").
+    var spreadRuler: CGFloat { settings.hour12 ? 52 : 46 }
+
+    /// The day spread out, if it is still on screen with its events (else nothing is).
+    var shownSpread: Spread? { spread.flatMap { spreadable.contains($0.date) ? $0 : nil } }
+
+    /// How far the other days step back while one is spread out (0...1, the sheet's own amount).
+    func recede(_ date: String) -> CGFloat {
+        shownSpread.map { $0.date == date ? 0 : min(1, max(0, $0.amount)) } ?? 0
+    }
+
+    /// What a drag in `day` moves: the day already spread out, wherever the drag is
+    /// (so it folds), else `day` itself.
+    func spreadGroup(_ day: Spread) -> (group: Spread, from: CGFloat) {
+        if let sp = shownSpread, sp.amount > 0.02 { return (sp, sp.amount) }
+        return (day, 0)
+    }
+
+    /// A sideways drag or swipe of `dx` in a day: from stacked
+    /// it spreads them out (`spreadTravel`: all the way), from spread out it folds
+    /// them back. A short spring follows the finger, so the steps between events blend.
+    /// A day that can't spread (gone, emptied, no room) is left alone.
+    func spreadDrag(_ group: Spread, from: CGFloat, dx: CGFloat) {
+        guard spreadable.contains(group.date) else { return }
+        var g = group
+        let moved = abs(dx) / Self.spreadTravel
+        g.amount = min(1, max(0, from > 0.5 ? 1 - moved : moved))
+        withAnimation(.interactiveSpring(response: 0.07, dampingFraction: 0.9)) { spread = g }
+    }
+
+    /// On letting go: a flick (`speed`, points a second along the drag) goes all the
+    /// way; else past 30 % of the way it goes on, below it goes back. The spring keeps
+    /// the finger's speed, so it glides on instead of starting over.
+    func spreadEnd(startedOpen: Bool, speed: CGFloat) {
+        guard let g = spread else { return }
+        let moved = startedOpen ? 1 - g.amount : g.amount
+        let goOn = speed > 350 || (speed > -350 && moved >= 0.3)
+        if startedOpen != goOn {
+            withAnimation(.spring(response: 0.17, dampingFraction: 0.8)) { spread?.amount = 1 }
+        } else {
+            fold(.spring(response: 0.17, dampingFraction: 0.8))
+        }
+    }
+
+    /// Folds the spread-out day: its events slide back and the sheet shrinks away, and
+    /// only then is the day let go, so until then it stays on top of the days beside it.
+    func fold(_ animation: Animation = .spring(duration: 0.15)) {
+        guard spread != nil else { return }
+        withAnimation(animation, completionCriteria: .logicallyComplete) { spread?.amount = 0 } completion: {
+            MainActor.assumeIsolated { if self.spread?.amount == 0 { self.spread = nil } }
+        }
+    }
+
+    /// A click on a day's date: it spreads out, its events side by side; again, it goes back.
+    /// A day with no timed events (or no room beside it) has nothing to spread.
+    func spreadDay(_ col: J) {
+        let date = col.date.string
+        if spread?.date == date { fold(.spring(response: 0.18, dampingFraction: 0.82)); return }
+        guard spreadable.contains(date) else { return }
+        withAnimation(.spring(response: 0.18, dampingFraction: 0.82)) { spread = Spread(date: date, amount: 1) }
+    }
+
+    /// A trackpad scroll: sideways in a day it spreads it (true:
+    /// handled, the grid doesn't scroll); anything else goes on to the grid.
+    func wheel(_ e: NSEvent) -> Bool {
+        // Not in a card, the editor or Settings, which open as sheets over the grid.
+        guard e.window?.sheetParent == nil, e.window?.attachedSheet == nil else { return false }
+        if !e.momentumPhase.isEmpty {
+            // The glide after a swipe that spread events moves nothing.
+            if e.momentumPhase == .ended { let eaten = wheelGlide; wheelGlide = false; return eaten }
+            return wheelGlide
+        }
+        // Only trackpad gestures (with a start and an end); other smooth scrolling just scrolls.
+        guard e.hasPreciseScrollingDeltas, !e.phase.isEmpty else { return false }
+        if e.phase == .began || e.phase == .mayBegin { wheelSwipe = nil; wheelDecided = false; wheelGlide = false; wheelStart = .zero }
+        if !wheelDecided {
+            wheelStart.width += e.scrollingDeltaX
+            wheelStart.height += e.scrollingDeltaY
+            // Decided once the fingers have moved a little: mostly sideways, over a day with events (or anywhere, to fold).
+            guard abs(wheelStart.width) + abs(wheelStart.height) >= 4 || e.phase == .ended else { return false }
+            wheelDecided = true
+            // The hovered day counts only while it still has events on screen: a reload may have emptied it.
+            let over = hoveredDay.flatMap { spreadable.contains($0.date) ? $0 : nil }
+            guard abs(wheelStart.width) > abs(wheelStart.height) * 1.5, let h = over ?? shownSpread else { return false }
+            let (g, from) = spreadGroup(h)
+            // Counting what went by while deciding (this event's own part is added below).
+            wheelSwipe = (g, from, wheelStart.width - e.scrollingDeltaX, 0, e.timestamp)
+        }
+        guard var sw = wheelSwipe else { return false }
+        if e.scrollingDeltaX != 0 {
+            sw.dx += e.scrollingDeltaX
+            // The speed along the swipe (away from where it began), smoothed over the last few events.
+            let dt = max(e.timestamp - sw.at, 0.004)
+            let along = e.scrollingDeltaX * (sw.dx < 0 ? -1 : 1)
+            sw.speed = sw.speed * 0.5 + along / dt * 0.5
+            sw.at = e.timestamp
+        }
+        wheelSwipe = sw
+        spreadDrag(sw.group, from: sw.from, dx: sw.dx)
+        if e.phase == .ended || e.phase == .cancelled {
+            spreadEnd(startedOpen: sw.from > 0.5, speed: e.timestamp - sw.at > 0.1 ? 0 : sw.speed)
+            wheelSwipe = nil
+            wheelGlide = true
+        }
+        return true
     }
 }
 
@@ -319,61 +478,185 @@ struct Hours: View {
     }
 }
 
-/// One day of the grid: its lines, its events side by side, drag to make one, the line for now.
+/// How far a spread-out day's sheet goes from the page's colour toward the raised one (its events' backing matches).
+private let sheetLift = 0.5
+
+/// One day of the grid: its lines, its events (stacked, or spread out side by side
+/// on a sheet over the days beside it), drag to make one, the line for now.
 struct DayColumn: View {
     @Bindable var model: CalendarModel
     let col: J
     let nowMinute: Int
+    /// Where this day starts in the grid, and the grid's width: a spread-out day's sheet stays inside the grid.
+    let colX: CGFloat
+    let gridW: CGFloat
+    /// The time column down the sheet's left edge (wider for "10 AM").
+    private var rulerW: CGFloat { model.spreadRuler }
+    /// How many lanes the day's most overlapping events need spread out (at least two lanes' worth of sheet).
+    private var lanesNeeded: Int { max(2, col.timed.array.map(\.lanes.int).max() ?? 1) }
+    private var spreadHere: Bool { model.shownSpread?.date == col.date.string }
     @State private var drag: (from: Int, to: Int)?
+    /// A sideways drag on events: how spread out they were when it began.
+    @State private var dragFrom: CGFloat?
+    @State private var dragGroup: Spread?
+    /// A click beside spread-out events puts them back; it makes no event.
+    @State private var closing = false
+
+    /// Where an event sits: stacked like sheets of paper (later ones on top, shifted
+    /// right by their depth, moved down past the titles they would cover as far as their length allows; the same on
+    /// every platform), or, while its day is spread out, in its own lane side by side on the sheet:
+    /// 130 a lane, centred on the day, past the time column, the sheet 4 inside the grid.
+    /// `rest`: where it's heading (mid-swipe, the nearer end).
+    private func blockRect(_ b: J, w: CGFloat, rest: Bool = false) -> (rect: CGRect, stacked: Bool) {
+        let top = CGFloat(b.start.double) / 60 * HOUR + 1
+        let full = CGFloat(b.end.double - b.start.double) / 60 * HOUR - 2
+        // About 14 a level at first, every depth still apart, never past 55 % of the day.
+        let cap = w * 0.55
+        let indent = cap > 0 ? cap * (1 - exp(-14 * CGFloat(b.depth.double) / cap)) : 0
+        let shift = CGFloat(b.shift.double)
+        let height = max(22, full - shift)
+        // Kept inside the day.
+        let y = min(top + shift, HOUR * 24 - height)
+        let stacked = CGRect(x: indent + 2, y: y, width: max(8, w - indent - 4), height: height)
+        guard let sp = model.shownSpread, sp.date == col.date.string else { return (stacked, true) }
+        // The sheet reaches 6 past the lanes' block on each side (its padding less the lanes' inset).
+        let rw = rulerW
+        let sw = min(gridW - 20 - rw, max(w, CGFloat(lanesNeeded) * 130))
+        let x0 = min(max(colX + w / 2 - (sw + rw) / 2, 10), gridW - 10 - sw - rw) + rw - colX
+        let lanes = CGFloat(max(1, b.lanes.double))
+        let side = CGRect(x: x0 + CGFloat(b.lane.double) / lanes * sw + 2, y: min(top, HOUR * 24 - max(22, full)), width: max(8, sw / lanes - 4), height: max(22, full))
+        let a = rest ? (sp.amount >= 0.5 ? 1 : 0) : sp.amount
+        let mix = { (x: CGFloat, y: CGFloat) in x + (y - x) * a }
+        return (CGRect(x: mix(stacked.minX, side.minX), y: mix(stacked.minY, side.minY), width: mix(stacked.width, side.width), height: mix(stacked.height, side.height)), a < 0.5)
+    }
 
     private func snap(_ y: CGFloat) -> Int { max(0, min(1425, Int((y / HOUR * 4).rounded()) * 15)) }
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
+            // How far this day is spread out; kept while it folds (amount heading to 0), so the sheet shrinks away with the events.
+            let open = model.shownSpread.flatMap { $0.date == col.date.string ? min(1, $0.amount) : nil }
             ZStack(alignment: .topLeading) {
                 // The background takes the clicks and drags; the events above take their own.
-                Rectangle().fill(col.today.bool ? Look.accent.opacity(0.03) : .clear).contentShape(Rectangle())
+                // Its own width: the sheet makes the stack wider, and this mustn't spill over the next days.
+                Rectangle().fill(col.today.bool ? Look.accent.opacity(0.03 * (1 - (open ?? 0))) : .clear)
+                    .frame(width: w)
+                    .contentShape(Rectangle())
+                    // Sideways widens or folds the day; down makes an event; a click makes
+                    // an hour's event (or, while something is spread out, only folds it).
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { v in
-                                if drag == nil {
+                                if closing { return }
+                                if let from = dragFrom, let g = dragGroup {
+                                    model.spreadDrag(g, from: from, dx: v.translation.width); return
+                                }
+                                if let d = drag {
+                                    drag = (d.from, max(d.from + 15, min(1440, snap(v.location.y)))); return
+                                }
+                                let t = v.translation
+                                guard abs(t.width) > 6 || abs(t.height) > 6 else { return }
+                                if abs(t.width) > abs(t.height) {
+                                    // Nothing to spread in a day with no timed events (or no room): the drag does nothing.
+                                    if model.shownSpread == nil && !model.spreadable.contains(col.date.string) { closing = true; return }
+                                    let (g, from) = model.spreadGroup(Spread(date: col.date.string))
+                                    (dragGroup, dragFrom) = (g, from)
+                                    model.spreadDrag(g, from: from, dx: t.width)
+                                } else if model.shownSpread != nil {
+                                    closing = true
+                                    model.fold()
+                                } else {
                                     let m = snap(v.startLocation.y)
-                                    drag = (m, m + 60)
-                                } else if abs(v.translation.height) > 4, let d = drag {
-                                    drag = (d.from, max(d.from + 15, min(1440, snap(v.location.y))))
+                                    drag = (m, max(m + 15, min(1440, snap(v.location.y))))
                                 }
                             }
-                            .onEnded { _ in
-                                guard let d = drag else { return }
+                            .onEnded { v in
+                                if let from = dragFrom {
+                                    dragFrom = nil; dragGroup = nil
+                                    model.spreadEnd(startedOpen: from > 0.5, speed: v.velocity.width * (v.translation.width < 0 ? -1 : 1))
+                                    return
+                                }
+                                if closing { closing = false; return }
+                                if model.shownSpread != nil, drag == nil { model.fold(); return }
+                                let m = snap(v.startLocation.y)
+                                let d = drag ?? (m, m + 60)
                                 drag = nil
                                 model.newEventOn(col.date.string, start: hhmm(d.from), end: hhmm(min(d.to, 1439)))
                             }
                     )
                 Canvas { ctx, size in
-                    var p = Path()
-                    for h in 0..<24 {
-                        p.move(to: CGPoint(x: 0, y: CGFloat(h) * HOUR + 0.5))
-                        p.addLine(to: CGPoint(x: size.width, y: CGFloat(h) * HOUR + 0.5))
+                    // Every other hour faintly striped, the same hours as on a spread-out day's sheet.
+                    for h in stride(from: 0, to: 24, by: 2) {
+                        ctx.fill(Path(CGRect(x: 0, y: CGFloat(h) * HOUR, width: size.width, height: HOUR)), with: .color(Look.text.opacity(0.008)))
                     }
-                    p.move(to: CGPoint(x: 0.5, y: 0))
-                    p.addLine(to: CGPoint(x: 0.5, y: size.height))
-                    ctx.stroke(p, with: .color(Look.line), lineWidth: 1)
+                    // The hour lines softer than the line between the days.
+                    var hours = Path()
+                    for h in 0..<24 {
+                        hours.move(to: CGPoint(x: 0, y: CGFloat(h) * HOUR + 0.5))
+                        hours.addLine(to: CGPoint(x: size.width, y: CGFloat(h) * HOUR + 0.5))
+                    }
+                    ctx.stroke(hours, with: .color(Look.line.opacity(0.55)), lineWidth: 1)
+                    var edge = Path()
+                    edge.move(to: CGPoint(x: 0.5, y: 0))
+                    edge.addLine(to: CGPoint(x: 0.5, y: size.height))
+                    ctx.stroke(edge, with: .color(Look.line), lineWidth: 1)
                 }
+                .frame(width: w)
                 .allowsHitTesting(false)
-                ForEach(col.timed.array, id: \.keyId) { b in
-                    let lanes = CGFloat(max(1, b.lanes.double)), lane = CGFloat(b.lane.double)
-                    let h = max(22, CGFloat(b.end.double - b.start.double) / 60 * HOUR - 2)
-                    let top = CGFloat(b.start.double) / 60 * HOUR + 1
-                    Button { model.open(b.key.string) } label: { EventBlock(b: b, height: h, width: max(8, w / lanes - 4)) }
-                        .buttonStyle(PressStyle())
-                        .frame(width: max(8, w / lanes - 4), height: h)
-                        .offset(x: lane / lanes * w + 2, y: top)
+                if let a = open, !col.timed.array.isEmpty { sheet(a, w: w) }
+                // The events (and timed tasks) as one layer, so while another day is spread out
+                // they step back together, a stacked event never showing through the one on top.
+                ZStack(alignment: .topLeading) {
+                    ForEach(col.timed.array, id: \.keyId) { b in
+                        let r = blockRect(b, w: w)
+                        let lay = blockRect(b, w: w, rest: true).rect.size
+                        let deep = b.depth.int > 0
+                        // 0 stacked … 1 spread out: on the sheet, side by side, a calendar-coloured edge instead of a lift.
+                        let lift = max(0, open ?? 0)
+                        let rest = deep ? 0.28 : 0.0
+                        let card = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        Button { model.open(b.key.string) } label: { EventBlock(b: b, height: lay.height, width: lay.width) }
+                            .buttonStyle(PressStyle())
+                            // Opaque, so an event on top hides the one under it (on the sheet: the sheet's colour under it).
+                            .background { card.fill(Look.bg).overlay(card.fill(Look.elevated.opacity(sheetLift * lift))) }
+                            .overlay { if deep { card.strokeBorder(Look.bg, lineWidth: 1).opacity(1 - lift) } }
+                            .overlay { card.strokeBorder(Palette.color(b.color.string).opacity(0.3 * lift), lineWidth: 1) }
+                            .shadow(color: .black.opacity(rest + (0.12 - rest) * lift), radius: 2, y: 1)
+                            .frame(width: r.rect.width, height: r.rect.height)
+                            .offset(x: r.rect.minX, y: r.rect.minY)
+                            // Sideways on an event: its whole day spreads out (or back).
+                            .highPriorityGesture(
+                                DragGesture(minimumDistance: 6)
+                                    .onChanged { v in
+                                        // Clearly sideways, in a day that can spread (or to fold one): else it stays a click.
+                                        guard dragFrom != nil || (abs(v.translation.width) >= 10 && abs(v.translation.width) > abs(v.translation.height)
+                                            && (model.spreadable.contains(col.date.string) || model.shownSpread != nil)) else { return }
+                                        if dragFrom == nil { (dragGroup, dragFrom) = model.spreadGroup(Spread(date: col.date.string)) }
+                                        if let g = dragGroup { model.spreadDrag(g, from: dragFrom ?? 0, dx: v.translation.width) }
+                                    }
+                                    .onEnded { v in
+                                        // A press that drifted a little, not sideways: still a click.
+                                        guard let from = dragFrom else {
+                                            if abs(v.translation.width) < 12, abs(v.translation.height) < 12 { model.open(b.key.string) }
+                                            return
+                                        }
+                                        dragFrom = nil; dragGroup = nil
+                                        model.spreadEnd(startedOpen: from > 0.5, speed: v.velocity.width * (v.translation.width < 0 ? -1 : 1))
+                                    }
+                            )
+                            // While another day is spread out, a click here (maybe under its sheet) only folds it.
+                            .allowsHitTesting(model.shownSpread == nil || spreadHere)
+                    }
+                    ForEach(col.tasksTimed.array, id: \.titleId) { t in
+                        TaskMark(title: t.title.string) { model.open(t.key.string) }.frame(width: max(8, w - 4), alignment: .leading)
+                            .offset(x: 2, y: CGFloat(t.minute.double) / 60 * HOUR).allowsHitTesting(false)
+                            // On a spread day they would cross the lanes: they wait until it folds.
+                            .opacity(1 - max(0, open ?? 0))
+                    }
                 }
-                ForEach(col.tasksTimed.array, id: \.titleId) { t in
-                    TaskMark(title: t.title.string) { model.open(t.key.string) }.frame(width: max(8, w - 4), alignment: .leading)
-                        .offset(x: 2, y: CGFloat(t.minute.double) / 60 * HOUR).allowsHitTesting(false)
-                }
+                .compositingGroup()
+                .opacity(1 - 0.75 * model.recede(col.date.string))
                 if let d = drag {
                     let top = CGFloat(d.from) / 60 * HOUR, height = CGFloat(d.to - d.from) / 60 * HOUR
                     Text("\(friendlyTime(time: hhmm(d.from), hour12: model.settings.hour12)) – \(friendlyTime(time: hhmm(min(d.to, 1439)), hour12: model.settings.hour12))")
@@ -387,15 +670,67 @@ struct DayColumn: View {
                 }
                 if col.today.bool {
                     let y = CGFloat(nowMinute) / 60 * HOUR
+                    let a = open ?? 0
+                    // While spread out: from the sheet's time column to its right edge (at 0 exactly the day).
+                    let box = open != nil && !col.timed.array.isEmpty
+                        ? col.timed.array.map { blockRect($0, w: w).rect }.reduce(CGRect.null) { $0.union($1) } : .null
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Palette.color("red")).frame(height: 2)
                         Circle().fill(Palette.color("red")).frame(width: 10, height: 10).offset(x: -5)
                     }
-                    .frame(width: w).offset(y: y - 1).allowsHitTesting(false)
+                    .frame(width: box.isNull ? w : box.width + 4 + 12 * a)
+                    .offset(x: box.isNull ? 0 : box.minX - 2 - 6 * a, y: y - 1).allowsHitTesting(false)
                 }
             }
         }
         .frame(height: HOUR * 24)
+        // A two-finger swipe anywhere in the day spreads it out.
+        .onContinuousHover { phase in
+            switch phase {
+            case .active: model.hoveredDay = Spread(date: col.date.string) // wheel() checks it can spread
+            case .ended: if model.hoveredDay?.date == col.date.string { model.hoveredDay = nil }
+            }
+        }
+    }
+
+    /// The raised sheet under a spread-out day's events (`a`: how far): a column from the
+    /// top of the day to its end, around the events side to side, with a time column down
+    /// its left edge and every other hour striped, so each event lines up with its time.
+    private func sheet(_ a: CGFloat, w: CGFloat) -> some View {
+        let box = col.timed.array.map { blockRect($0, w: w).rect }.reduce(CGRect.null) { $0.union($1) }
+        let p = 8 * a
+        let x0 = box.minX - p - rulerW * a, x1 = box.maxX + p
+        let rw = rulerW
+        let hour12 = model.settings.hour12
+        return Canvas { ctx, size in
+            for h in 0..<24 {
+                let hy = CGFloat(h) * HOUR
+                if h % 2 == 0 { ctx.fill(Path(CGRect(x: 0, y: hy, width: size.width, height: HOUR)), with: .color(Look.text.opacity(0.02))) }
+                var line = Path()
+                line.move(to: CGPoint(x: rw, y: hy + 0.5)); line.addLine(to: CGPoint(x: size.width, y: hy + 0.5))
+                ctx.stroke(line, with: .color(Look.line.opacity(0.55)), lineWidth: 1)
+                if h > 0 {
+                    ctx.draw(Text(hourLabel(hour: Int64(h), hour12: hour12)).font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundColor(Look.text2),
+                             at: CGPoint(x: rw - 8, y: hy), anchor: .trailing)
+                }
+            }
+        }
+        // The times come in once the events are on their way out.
+        .opacity(min(1, max(0, (a - 0.25) / 0.5)))
+        .frame(width: max(0, x1 - x0), height: HOUR * 24)
+        // A raised column, a little lighter than the page, with hairline sides and a soft shadow.
+        .background { Rectangle().fill(Look.bg).overlay(Rectangle().fill(Look.elevated.opacity(sheetLift))) }
+        .overlay {
+            HStack(spacing: 0) {
+                Rectangle().fill(Look.lineStrong).frame(width: 0.5)
+                Spacer(minLength: 0)
+                Rectangle().fill(Look.lineStrong).frame(width: 0.5)
+            }
+        }
+        .shadow(color: .black.opacity(0.22), radius: 14)
+        .opacity(a)
+        .offset(x: x0)
+        .allowsHitTesting(false)
     }
 }
 
@@ -408,10 +743,13 @@ func eventFade(_ e: J) -> Double { tint(TintKind(e)).fade }
 /// `.event`: tinted, a bar of the calendar's colour on the left; an invitation
 /// invitation is striped (and outlined until you answer), "no" is faded and struck through.
 /// Repeating events are lighter, meetings to join deeper with a camera, past ones faded.
+/// `width` and `height` are the size its text is laid out at (where the block is heading);
+/// the block itself fills whatever frame it's given, so while it grows or shrinks the text
+/// stays put, cut off at the edge, instead of re-wrapping at every step.
 struct EventBlock: View {
     let b: J
     let height: CGFloat
-    var width: CGFloat = 200
+    let width: CGFloat
 
     var body: some View {
         let c = b.color.string
@@ -419,11 +757,11 @@ struct EventBlock: View {
         // A thin block shows one line of its title, cut short, never a letter a line.
         let short = height < 38 || width < 64
         let place = height >= 76 ? b.place.string : ""
-        let room = max(1, Int((height - 5 - (place.isEmpty ? 0 : 15)) / 15))
+        let room = max(1, Int((height - 5 - (place.isEmpty ? 0 : 14)) / 14))
         VStack(alignment: .leading, spacing: 1) {
             if short {
                 HStack(spacing: 4) {
-                    (Text(b.title.string).font(.system(size: 13, weight: .semibold)) + Text("  \(b.startTime.string)").font(.system(size: 12, weight: .medium)))
+                    (Text(b.title.string).font(.system(size: 12, weight: .semibold)) + Text("  \(b.startTime.string)").font(.system(size: 11, weight: .medium)))
                         .strikethrough(answer == "no").lineLimit(1)
                     // The kind's mark stays on a one-line block too, where there's room.
                     if width >= 90 {
@@ -432,19 +770,21 @@ struct EventBlock: View {
                     }
                 }
             } else {
-                Text(b.title.string).font(.system(size: 13, weight: .semibold)).strikethrough(answer == "no").lineLimit(max(1, room - 1))
+                Text(b.title.string).font(.system(size: 12, weight: .semibold)).strikethrough(answer == "no").lineLimit(max(1, room - 1))
                 HStack(spacing: 4) {
-                    Text(b.time.string).font(.system(size: 12)).monospacedDigit()
+                    Text(b.time.string).font(.system(size: 11)).monospacedDigit()
                     if b.join.bool { Ico("video", size: 12, stroke: 2) }
                     if b.repeats.bool { Ico("repeat", size: 10, stroke: 2) }
                 }
                 .opacity(0.85).lineLimit(1)
-                if !place.isEmpty { Text(place).font(.system(size: 12)).opacity(0.85).lineLimit(1) }
+                if !place.isEmpty { Text(place).font(.system(size: 11)).opacity(0.85).lineLimit(1) }
             }
         }
         .foregroundStyle(Palette.mix(c, toward: Palette.text, 0.45))
         .padding(.leading, 11).padding(.trailing, 6).padding(.vertical, short ? 2 : 3)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: short ? .leading : .topLeading)
+        .frame(width: width, height: height, alignment: short ? .leading : .topLeading)
+        // The block takes exactly the frame it's given (minimum 0: never the text's size), and cuts the text off at its edge.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .background { BlockFill(color: c, answer: answer, tint: eventTint(b)) }
         .overlay(alignment: .leading) { Rectangle().fill(Palette.color(c).opacity(b.repeats.bool ? 0.55 : 1)).frame(width: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))

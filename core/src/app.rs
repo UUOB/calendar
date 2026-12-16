@@ -487,10 +487,11 @@ pub fn screen(st: &Json) -> Json {
             let pills: Vec<Json> = all_day.iter().map(|e| pill(e, d, &days[0])).collect();
             let blocks: Vec<Json> = layout(&timed)
                 .into_iter()
-                .map(|(e, lane, lanes)| {
+                .map(|Placed { event: e, lane, lanes, depth, shift, cluster }| {
                     json!({
                         "key": e["key"], "title": e.get("title").and_then(Json::as_str).unwrap_or(""),
                         "start": mins(s(&e, "start")), "end": mins(s(&e, "end")), "lane": lane, "lanes": lanes,
+                        "depth": depth, "shift": shift, "cluster": cluster,
                         "time": block_time(&e, hour12), "startTime": friendly_time(s(&e, "start").unwrap_or("00:00"), hour12),
                         "place": place(&e), "color": color_of(s(&e, "calendar")), "answer": answer_for(&e),
                         "repeats": repeats(&e), "join": joinable(&e), "past": past(d, Some(mins(s(&e, "end")))),
@@ -618,41 +619,68 @@ pub fn year_hint(date: &str, minutes: i64, events: usize) -> String {
     format!("{day} · {time} · {events} event{}", if events == 1 { "" } else { "s" })
 }
 
-/// Lays out overlapping timed events side by side: (event, lane, lanes).
-pub fn layout(list: &[Json]) -> Vec<(Json, i64, i64)> {
+/// Where a timed event sits among the ones it overlaps.
+pub struct Placed {
+    pub event: Json,
+    /// Side by side (spread out): its lane, of `lanes` in its cluster.
+    pub lane: i64,
+    pub lanes: i64,
+    /// Stacked like sheets of paper (the usual look): one level above the
+    /// highest earlier event still on when it starts (each level shifts it
+    /// right), and moved down (`shift`, in points at 52 an hour) just past the
+    /// titles of those it would otherwise cover, as far as its own length allows:
+    /// it never shows past its end for that, and never moves for events it doesn't overlap.
+    pub depth: i64,
+    pub shift: f64,
+    /// Which group of overlapping events of the day it belongs to.
+    pub cluster: i64,
+}
+
+/// The stacked geometry every platform draws, in points at 52 an hour: a title's
+/// height, and the shortest a sheet is drawn.
+const HOUR: f64 = 52.0;
+const TITLE: f64 = 17.0;
+const SHORTEST: f64 = 22.0;
+fn px(minutes: i64) -> f64 { minutes as f64 * HOUR / 60.0 }
+
+/// Lays out a day's timed events, earliest first (shorter first on a tie, so the longer one
+/// lies on top and can move down past the shorter one's title).
+/// An event counts as at least 15 minutes long (for its group, lane and level).
+pub fn layout(list: &[Json]) -> Vec<Placed> {
     let mut timed: Vec<&Json> = list.iter().filter(|e| !truthy(e.get("all_day"))).collect();
-    timed.sort_by(|a, b| mins(s(a, "start")).cmp(&mins(s(b, "start"))).then(mins(s(b, "end")).cmp(&mins(s(a, "end")))));
-    let mut out: Vec<(Json, i64, i64)> = vec![];
-    let mut cluster: Vec<&Json> = vec![];
-    let mut cluster_end = -1;
-    let flush = |cluster: &mut Vec<&Json>, out: &mut Vec<(Json, i64, i64)>| {
-        let mut lanes: Vec<i64> = vec![];
-        let first = out.len();
-        for e in cluster.iter() {
-            let st = mins(s(e, "start"));
-            let lane = lanes.iter().position(|end| *end <= st).unwrap_or(lanes.len());
-            let end = mins(s(e, "end")).max(st + 15);
-            if lane == lanes.len() {
-                lanes.push(end);
-            } else {
-                lanes[lane] = end;
-            }
-            out.push(((*e).clone(), lane as i64, 0));
-        }
-        for o in out[first..].iter_mut() {
-            o.2 = lanes.len() as i64;
-        }
-        cluster.clear();
-    };
+    timed.sort_by(|a, b| mins(s(a, "start")).cmp(&mins(s(b, "start"))).then(mins(s(a, "end")).cmp(&mins(s(b, "end")))));
+    let start = |e: &Json| mins(s(e, "start"));
+    let end = |e: &Json| mins(s(e, "end")).max(start(e) + 15);
+    let mut out: Vec<Placed> = vec![];
+    let (mut first, mut cluster_end, mut cluster) = (0, i64::MIN, -1);
+    let mut lane_ends: Vec<i64> = vec![];
     for e in timed {
-        if mins(s(e, "start")) >= cluster_end && !cluster.is_empty() {
-            flush(&mut cluster, &mut out);
+        let st = start(e);
+        if st >= cluster_end {
+            for o in out[first..].iter_mut() {
+                o.lanes = lane_ends.len() as i64;
+            }
+            (first, cluster) = (out.len(), cluster + 1);
+            lane_ends.clear();
         }
-        cluster.push(e);
-        cluster_end = cluster_end.max(mins(s(e, "end")));
+        cluster_end = cluster_end.max(end(e));
+        let lane = lane_ends.iter().position(|x| *x <= st).unwrap_or(lane_ends.len());
+        if lane == lane_ends.len() {
+            lane_ends.push(end(e));
+        } else {
+            lane_ends[lane] = end(e);
+        }
+        // The sheets still on when it starts (in its group): it lies one level above the highest,
+        // and just below each of their titles it would land on, if it is long enough for that.
+        let under: Vec<&Placed> = out[first..].iter().filter(|o| end(&o.event) > st).collect();
+        let depth = under.iter().map(|o| o.depth + 1).max().unwrap_or(0);
+        let top = px(st) + 1.0;
+        let room = (px(mins(s(e, "end"))) - px(st) - 2.0 - SHORTEST).max(0.0);
+        let shift = under.iter().map(|o| px(start(&o.event)) + 1.0 + o.shift + TITLE - top).fold(0.0, f64::max).min(room);
+        out.push(Placed { event: e.clone(), lane: lane as i64, lanes: 0, depth, shift, cluster });
     }
-    if !cluster.is_empty() {
-        flush(&mut cluster, &mut out);
+    for o in out[first..].iter_mut() {
+        o.lanes = lane_ends.len() as i64;
     }
     out
 }

@@ -59,11 +59,117 @@ fn the_week_lays_out_overlaps_side_by_side() {
         assert_eq!(thu["today"], json!(true));
         let lanes: Vec<(String, i64, i64)> = thu["timed"].as_array().unwrap().iter().map(|b| (b["title"].as_str().unwrap().into(), b["lane"].as_i64().unwrap(), b["lanes"].as_i64().unwrap())).collect();
         assert_eq!(lanes, [("A".into(), 0, 2), ("B".into(), 1, 2), ("C".into(), 0, 2), ("D".into(), 0, 1)]);
+        // Stacked: B starts while A is on, C while B is (so it lies above B); D is a group of its own.
+        let stack: Vec<(i64, i64, i64)> = thu["timed"].as_array().unwrap().iter().map(|b| (b["depth"].as_i64().unwrap(), tenths(b["shift"].as_f64().unwrap()), b["cluster"].as_i64().unwrap())).collect();
+        assert_eq!(stack, [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0, 1)]);
         assert_eq!(thu["timed"][1]["time"], json!("9:30–11:00"));
         assert_eq!(thu["allDay"][0]["title"], json!("")); // Trip goes on from Wednesday
         assert_eq!(sc["columns"][2]["allDay"][0]["title"], json!("Trip"));
         assert_eq!(sc["columns"][4]["timed"][0]["answer"], json!("no")); // declined here
     });
+}
+
+/// A shift in tenths of a point, to compare.
+fn tenths(x: f64) -> i64 { (x * 10.0).round() as i64 }
+
+#[test]
+fn events_starting_close_together_stack_and_step_down() {
+    let ev = |t: &str, st: &str, en: &str| json!({ "title": t, "all_day": false, "start": st, "end": en });
+    // B starts 10 minutes after A: moved down just past A's title (A's top 469, B's 477.67, a title 17);
+    // C, 5 minutes long, counts as 15 and so still lies under D, which starts 10 minutes after it.
+    let placed = layout(&[ev("A", "09:00", "10:00"), ev("B", "09:10", "09:50"), ev("C", "12:00", "12:05"), ev("D", "12:10", "13:00")]);
+    let got: Vec<(&str, i64, i64, i64, i64, i64)> =
+        placed.iter().map(|p| (p.event["title"].as_str().unwrap(), p.depth, tenths(p.shift), p.cluster, p.lane, p.lanes)).collect();
+    assert_eq!(got, [("A", 0, 0, 0, 0, 2), ("B", 1, 83, 0, 1, 2), ("C", 0, 0, 1, 0, 2), ("D", 1, 83, 1, 1, 2)]);
+}
+
+#[test]
+fn titles_stay_readable_where_a_sheet_is_long_enough() {
+    let ev = |t: &str, st: &str, en: &str| json!({ "title": t, "all_day": false, "start": st, "end": en });
+    let got = |list: &[Json]| -> Vec<(i64, i64)> { layout(list).iter().map(|p| (p.depth, tenths(p.shift))).collect() };
+    // A has ended when C starts, but B (moved down under A's title) is on: C lies above B, just past B's title.
+    assert_eq!(got(&[ev("A", "09:00", "09:20"), ev("B", "09:10", "11:00"), ev("C", "09:30", "10:30")]), [(0, 0), (1, 83), (2, 80)]);
+    // Three starting 10 minutes apart: each below the title before it, as far as it can
+    // (C, 40 minutes, has room for 10.67 of the 16.67 it would take).
+    assert_eq!(got(&[ev("A", "09:00", "10:00"), ev("B", "09:10", "10:00"), ev("C", "09:20", "10:00")]), [(0, 0), (1, 83), (2, 107)]);
+    // 40 minutes after B, C starts below B's title and stays where it is.
+    assert_eq!(got(&[ev("A", "09:00", "09:20"), ev("B", "09:10", "11:00"), ev("C", "09:40", "10:30")]), [(0, 0), (1, 83), (2, 0)]);
+    // B is too short to move down (20 minutes: it would show past its end), so it covers part of
+    // A's title; C, starting as B ends, lies beside it, at B's level, not over it.
+    assert_eq!(got(&[ev("A", "09:00", "11:00"), ev("B", "09:10", "09:30"), ev("C", "09:30", "10:30")]), [(0, 0), (1, 0), (1, 0)]);
+    // A chain of five, 10 minutes apart: the last has room for only part of the move.
+    let five: Vec<Json> = (0..5).map(|i| ev(&format!("{i}"), &format!("09:{i}0"), "10:30")).collect();
+    assert_eq!(got(&five), [(0, 0), (1, 83), (2, 167), (3, 250), (4, 193)]);
+}
+
+#[test]
+fn back_to_back_events_do_not_stack() {
+    let ev = |st: i64, len: i64| json!({ "title": "x", "all_day": false,
+        "start": format!("{:02}:{:02}", st / 60, st % 60), "end": format!("{:02}:{:02}", (st + len) / 60, (st + len) % 60) });
+    for len in [15, 20, 25, 30, 45] {
+        let run: Vec<Json> = (0..8).map(|i| ev(540 + i * len, len)).collect();
+        // Each is its own group, so spreading a day never fans out a run of meetings.
+        assert!(layout(&run).iter().enumerate().all(|(i, p)| p.depth == 0 && p.shift == 0.0 && p.cluster == i as i64 && p.lanes == 1), "{len} minutes");
+    }
+}
+
+#[test]
+fn a_long_and_a_short_event_starting_together_both_show_their_titles() {
+    let ev = |t: &str, st: &str, en: &str| json!({ "title": t, "all_day": false, "start": st, "end": en });
+    for list in [vec![ev("Long", "09:00", "17:00"), ev("Short", "09:00", "09:30")], vec![ev("Short", "09:00", "09:30"), ev("Long", "09:00", "17:00")]] {
+        let got: Vec<(String, i64, f64)> = layout(&list).iter().map(|p| (p.event["title"].as_str().unwrap().to_string(), p.depth, (p.shift * 10.0).round())).collect();
+        assert_eq!(got, vec![("Short".to_string(), 0, 0.0), ("Long".to_string(), 1, 170.0)]);
+    }
+}
+
+/// Where a block is drawn (the shared stacked geometry, 52 an hour, kept inside the day): its top and bottom.
+fn drawn(p: &Placed) -> (f64, f64) {
+    let px = |k: &str| { let t = p.event[k].as_str().unwrap(); (t[..2].parse::<f64>().unwrap() * 60.0 + t[3..].parse::<f64>().unwrap()) * 52.0 / 60.0 };
+    let (top, full) = (px("start") + 1.0, px("end") - px("start") - 2.0);
+    let height = (full - p.shift).max(22.0);
+    let y = (top + p.shift).min(52.0 * 24.0 - height);
+    (y, y + height)
+}
+
+#[test]
+fn sheets_move_only_within_their_own_time_and_clear_titles_when_they_can() {
+    // Every day of three events from 9:00 (and from 23:00, up to midnight), and a coarser one of four:
+    // - one that overlaps nothing earlier (counted as at least 15 minutes) stays flat, where it is;
+    // - none moves down further than its own length allows (it never shows past its end for that);
+    // - one that could move far enough lies above each earlier one it overlaps, clear of its title.
+    let mins = |t: &str| t[..2].parse::<i64>().unwrap() * 60 + t[3..].parse::<i64>().unwrap();
+    let ev = |i: usize, st: i64, len: i64| { let en = (st + len).min(1440);
+        json!({ "title": format!("{i}"), "all_day": false, "start": format!("{:02}:{:02}", st / 60, st % 60), "end": format!("{:02}:{:02}", en / 60, en % 60) }) };
+    let check = |events: Vec<Json>| {
+        let placed = layout(&events);
+        for (j, b) in placed.iter().enumerate() {
+            let (st, en) = (mins(b.event["start"].as_str().unwrap()), mins(b.event["end"].as_str().unwrap()));
+            let room = ((en - st) as f64 * 52.0 / 60.0 - 2.0 - 22.0).max(0.0);
+            assert!(b.shift <= room + 1e-6, "{} moves past its end in {:?}", b.event, events);
+            let earlier: Vec<&Placed> = placed[..j].iter().filter(|a| {
+                let (s, e) = (mins(a.event["start"].as_str().unwrap()), mins(a.event["end"].as_str().unwrap()));
+                e.max(s + 15) > st
+            }).collect();
+            if earlier.is_empty() {
+                assert!(b.depth == 0 && b.shift == 0.0, "{} stacks on nothing in {:?}", b.event, events);
+            } else if b.shift < room - 1e-6 {
+                for a in earlier {
+                    assert!(b.depth > a.depth && drawn(b).0 >= drawn(a).0 + 17.0 - 1e-6, "{} lands on {} in {:?}", b.event, a.event, events);
+                }
+            }
+        }
+    };
+    let lens = [10, 15, 20, 25, 30, 50, 90];
+    for from in [540, 1380] {
+        let one: Vec<(i64, i64)> = (from..=from + 50).step_by(10).flat_map(|s| lens.iter().map(move |l| (s, *l))).collect();
+        for x in &one { for y in &one { for z in &one {
+            check(vec![ev(0, x.0, x.1), ev(1, y.0, y.1), ev(2, z.0, z.1)]);
+        } } }
+    }
+    let coarse: Vec<(i64, i64)> = (540..=600).step_by(20).flat_map(|s| [10, 30, 90].map(move |l| (s, l))).collect();
+    for w in &coarse { for x in &coarse { for y in &coarse { for z in &coarse {
+        check(vec![ev(0, w.0, w.1), ev(1, x.0, x.1), ev(2, y.0, y.1), ev(3, z.0, z.1)]);
+    } } } }
 }
 
 #[test]

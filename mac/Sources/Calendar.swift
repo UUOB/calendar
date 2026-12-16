@@ -67,6 +67,12 @@ struct CalendarMacApp: App {
     }
 }
 
+/// Which day is spread out on its glass sheet, and how far: 0 stacked, 1 side by side.
+struct Spread: Equatable {
+    var date: String
+    var amount: CGFloat = 0
+}
+
 func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
 // The core's answers under names apart from the model's own.
@@ -88,9 +94,22 @@ final class CalendarModel {
     var tasks = "[]"
     /// The view on screen, kept on this device: Calendar opens on the one last used.
     var view = UserDefaults.standard.string(forKey: "view") ?? "" {
-        didSet { UserDefaults.standard.set(view, forKey: "view") }
+        didSet { UserDefaults.standard.set(view, forKey: "view"); spread = nil }
     }
-    var cursor = today()
+    var cursor = today() { didSet { spread = nil } }
+    /// A day's events spread out side by side on a sheet (swipe sideways in it, or
+    /// click its date), until swiped back, Esc, a click beside it, or another day.
+    var spread: Spread?
+    /// The days on screen that can spread out: with timed events, and room for a sheet wider than a day.
+    var spreadable: [String] = []
+    /// The day under the pointer: a two-finger swipe there spreads it.
+    @ObservationIgnored var hoveredDay: Spread?
+    /// A two-finger swipe under way: its group, how spread out it was, how far it went.
+    @ObservationIgnored var wheelSwipe: (group: Spread, from: CGFloat, dx: CGFloat, speed: CGFloat, at: TimeInterval)?
+    @ObservationIgnored var wheelDecided = false
+    /// How far a swipe has gone before it is clear whether it is sideways.
+    @ObservationIgnored var wheelStart = CGSize.zero
+    @ObservationIgnored var wheelGlide = false
     var narrow = false
     /// How many days fit side by side in the window (a narrow window shows fewer than the view has).
     var fit: Int?
