@@ -25,7 +25,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animate
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -84,6 +89,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -238,8 +252,10 @@ class CalendarModel(private val ctx: Context) {
   var cursor: String
     get() = shownCursor
     set(v) { if (v != shownCursor) unspread(); shownCursor = v }
-  /** Overlapping events spread out side by side (swipe sideways on them), until swiped back, Back, a tap beside them, or another day. */
+  /** The day spread out, its events side by side on a sheet over the days beside it (swipe sideways, or tap its date), until swiped back, Back, a tap beside it, or another day. */
   var spread by mutableStateOf<Spread?>(null)
+  /** The days on screen that can spread out (overlapping events with room for their lanes). */
+  var spreadable by mutableStateOf<Set<String>>(emptySet())
   /** The spring now moving `spread`, if any: a new one (or a drag) stops it. */
   var spreadJob: Job? = null
   var narrow by mutableStateOf(true)
@@ -834,8 +850,7 @@ private fun fadeOf(e: JSONObject): Float = tint(TintKind.of(e)).fade
 
 /** The look of an event by your answer: an invitation is striped (outlined until you answer), no faded and struck through. */
 @Composable
-private fun Modifier.eventLook(c: Color, answer: String?, strength: Float, shape: RoundedCornerShape): Modifier {
-  val bg = MaterialTheme.colorScheme.background
+private fun Modifier.eventLook(c: Color, answer: String?, strength: Float, shape: RoundedCornerShape, bg: Color = MaterialTheme.colorScheme.background): Modifier {
   return when (answer) {
     "invited", "maybe" -> this.drawBehind {
       val a = mix(c, 0.26f, bg); val b = mix(c, 0.12f, bg)
@@ -864,36 +879,43 @@ private fun WeekView(model: CalendarModel, s: JSONObject) = BoxWithConstraints {
   val labelStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 11.sp)
   val widest = labels.maxOf { measurer.measure(it, labelStyle).size.width }
   val gutter = with(density) { widest.toDp() } + 6.dp
-  // The spread-out group as the day's events now are: its lanes, or gone (then nothing is spread).
-  val lanes = model.spread?.let { g -> cols.firstNotNullOfOrNull { g.blocks(it) }?.first()?.optInt("lanes") }
-  LaunchedEffect(model.spread?.date, model.spread?.first, lanes == null) { if (model.spread != null && lanes == null) model.unspread() }
-  // While a group of events is spread out, its day widens toward 120 dp a lane and the
-  // others share what's left (at least 44 dp each); otherwise the days share the width.
+  // The days keep their widths; a day spread out lies over the ones beside it as a sheet (as on the Mac).
   val total = boxWidth - gutter
   val base = total / maxOf(1, cols.size)
-  fun target(n: Int) = minOf(maxOf(base, 120.dp * n), total - 44.dp * (cols.size - 1))
-  // Spreading must give each lane about the room a stacked sheet has: not where the day
-  // can't widen enough (a phone's 5 or 7 days); a single day, or lanes of 120 already, can.
-  fun canSpread(n: Int) = cols.size <= 1 || base >= 120.dp * n || (n >= 2 && target(n) / n >= 90.dp) || target(n) / n >= base * 0.8f
-  val sp = model.spread?.takeIf { cols.size > 1 && lanes != null }
-  val wide = sp?.let { g -> base + (maxOf(base, target(lanes ?: 1)) - base) * g.amount }
-  fun weight(c: JSONObject): Float = when {
-    sp == null || wide == null -> 1f
-    c.optString("date") == sp.date -> wide / base
-    else -> (total - wide) / (cols.size - 1) / base
+  // The time column down a spread-out day's sheet (wider for "10 AM").
+  val ruler = if (UuobSettings.hour12) 52.dp else 46.dp
+  // The days that can spread: overlapping events that get lanes of about 90 side by side;
+  // and in a narrow day, a single lane too when the sheet can be wider than the day
+  // and about as wide as a stacked sheet (else spreading only narrows it). A phone's single day
+  // (narrower than any Mac's) spreads any overlapping events, as before.
+  val spreadable = cols.filter { c ->
+    val lanes = c.arr("timed").maxOfOrNull { it.optInt("lanes") } ?: 0
+    val sw = minOf(total - 20.dp - ruler, maxOf(base, 130.dp * lanes))
+    lanes > 0 && ((lanes >= 2 && (cols.size == 1 || sw / lanes >= 90.dp)) || (cols.size > 1 && sw > base && sw / lanes >= base * 0.8f))
+  }.map { it.optString("date") }.toSet()
+  // A spread day that is no longer shown, or has lost its events, is let go.
+  LaunchedEffect(model.spread?.date, spreadable) {
+    model.spreadable = spreadable
+    if (model.spread.let { it != null && it.date !in spreadable }) model.unspread()
   }
+  val shown = model.spread?.takeIf { it.date in spreadable }
+  // How far the other days step back while one is spread out (0..1, the sheet's own amount).
+  fun recede(c: JSONObject) = shown?.let { if (it.date == c.optString("date")) 0f else it.amount.coerceIn(0f, 1f) } ?: 0f
   val red = Colors.of("red")
   Row(Modifier.fillMaxWidth()) {
     Spacer(Modifier.width(gutter))
     cols.forEach { c ->
       val today = c.optBoolean("today")
+      val date = c.optString("date")
       Row(
         // 36 tall (P28): weekday 13, the day 17 in a 30 circle.
-        Modifier.weight(weight(c)).height(36.dp).clickable(enabled = cols.size > 1 && s.optString("dayView") != s.optString("view")) { model.day(c.optString("date")) },
+        // A tap on the date spreads that day out, its events side by side (again: back).
+        Modifier.weight(1f).height(36.dp).alpha(1 - 0.5f * recede(c))
+          .clickable(enabled = date in spreadable || model.spread?.date == date) { model.spreadDay(date, date in spreadable, scope) },
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
       ) {
-        // The weekday only where there's room beside the circle (not on a day pushed aside by a spread one).
-        if (cols.size <= 4 && base * weight(c) >= 70.dp) Text(c.optString("weekday"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (today) red else Tokens.text2, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f, fill = false))
+        // The weekday only where there's room beside the circle.
+        if (cols.size <= 4 && base >= 70.dp) Text(c.optString("weekday"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (today) red else Tokens.text2, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f, fill = false))
         Box(Modifier.size(30.dp).clip(CircleShape).background(if (today) red else Color.Transparent), contentAlignment = Alignment.Center) {
           Text("${c.optInt("day")}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = if (today) Color.White else MaterialTheme.colorScheme.onSurface)
         }
@@ -904,7 +926,7 @@ private fun WeekView(model: CalendarModel, s: JSONObject) = BoxWithConstraints {
   Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
     Text("all-day", fontSize = 11.sp, color = Tokens.text3, maxLines = 1, softWrap = false, modifier = Modifier.width(gutter).padding(top = 6.dp))
     cols.forEach { c ->
-      Column(Modifier.weight(weight(c)).fillMaxHeight().drawBehind { drawLine(Color.Gray.copy(alpha = 0.15f), Offset(0f, 0f), Offset(0f, size.height), 1f) }.padding(horizontal = 2.dp, vertical = 3.dp).heightIn(min = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Column(Modifier.weight(1f).fillMaxHeight().alpha(1 - 0.5f * recede(c)).drawBehind { drawLine(Color.Gray.copy(alpha = 0.15f), Offset(0f, 0f), Offset(0f, size.height), 1f) }.padding(horizontal = 2.dp, vertical = 3.dp).heightIn(min = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         c.arr("allDay").forEach { p ->
           val col = Colors.of(p.optString("color"))
           val shape = RoundedCornerShape(topStart = if (p.optBoolean("continues")) 0.dp else 6.dp, bottomStart = if (p.optBoolean("continues")) 0.dp else 6.dp, topEnd = if (p.optBoolean("goesOn")) 0.dp else 6.dp, bottomEnd = if (p.optBoolean("goesOn")) 0.dp else 6.dp)
@@ -929,21 +951,32 @@ private fun WeekView(model: CalendarModel, s: JSONObject) = BoxWithConstraints {
         if (h > 0) Text(labels[h - 1], fontSize = 11.sp, color = Tokens.text3, maxLines = 1, softWrap = false, modifier = Modifier.align(Alignment.TopStart).offset(y = (-7).dp))
       }
     }
-    cols.forEach { c -> DayColumn(model, c, s.optInt("nowMinute"), scope, ::canSpread, Modifier.weight(weight(c))) }
+    cols.forEachIndexed { i, c ->
+      val date = c.optString("date")
+      // The day spread out lies over its neighbours.
+      DayColumn(model, c, s.optInt("nowMinute"), scope, shown, recede(c), colX = base * i, gridW = total, ruler = ruler,
+        Modifier.weight(1f).zIndex(if (shown?.date == date) 1f else 0f))
+    }
   }
 } }
 
 /** `.task-mark` / `.pill.task`: a task with a date, a small ring and its title. */
 @Composable
-private fun TaskMark(title: String, modifier: Modifier, onClick: () -> Unit) {
-  Row(modifier.clip(RoundedCornerShape(6.dp)).background(Tokens.surface2).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun TaskMark(title: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+  Row(modifier.clip(RoundedCornerShape(6.dp)).background(Tokens.surface2).then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     Box(Modifier.size(10.dp).border(1.5.dp, Tokens.text3, CircleShape))
     Text(title, fontSize = 12.sp, color = Tokens.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
 
 @Composable
-private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, scope: CoroutineScope, canSpread: (Int) -> Boolean, modifier: Modifier) {
+private fun DayColumn(
+  model: CalendarModel, c: JSONObject, nowMinute: Int, scope: CoroutineScope,
+  /** The day spread out, if any, and how far this day steps back for it. */
+  shown: Spread?, recede: Float,
+  /** Where this day starts in the grid, and the grid's width (a spread-out day's sheet stays inside it); the sheet's time column. */
+  colX: Dp, gridW: Dp, ruler: Dp, modifier: Modifier,
+) {
   val density = LocalDensity.current
   var drag by remember { mutableStateOf<Pair<Int, Int>?>(null) }
   val hourPx = with(density) { HOUR.toPx() }
@@ -951,20 +984,27 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, scope
   val red = Colors.of("red")
   val line = Tokens.line
   val accent = MaterialTheme.colorScheme.primary
+  val date = c.optString("date")
+  // How far this day is spread out; kept while it folds (heading to 0), so the sheet shrinks away with the events.
+  val open = shown?.takeIf { it.date == date }?.amount?.coerceAtMost(1f)
+  val lift = (open ?: 0f).coerceAtLeast(0f)
+  // Sideways: this day spreads out (or the day spread out folds).
+  val swipe = Modifier.spreadSwipe(model, date, scope)
   BoxWithConstraints(
     modifier.height(HOUR * 24)
-      .background(if (c.optBoolean("today")) accent.copy(alpha = 0.03f) else Color.Transparent)
-      // A finger rests on an empty part, then drags out a new event.
-      // A tap beside spread-out events puts them back.
-      .pointerInput(c.optString("date"), model.spread != null) {
+      .background(if (c.optBoolean("today")) accent.copy(alpha = 0.03f * (1 - lift)) else Color.Transparent)
+      // A tap while a day is spread out folds it, and makes no event.
+      .pointerInput(date, model.spread != null) {
         if (model.spread != null) detectTapGestures { model.spreadTo(false, scope) }
       }
-      .pointerInput(c.optString("date")) {
+      .then(swipe)
+      // A finger rests on an empty part, then drags out a new event (while a day is spread out, it only folds it).
+      .pointerInput(date) {
         detectDragGesturesAfterLongPress(
-          onDragStart = { o -> val m = snap(o.y).coerceAtMost(1425); drag = m to m + 60 },
+          onDragStart = { o -> if (model.spread != null) model.spreadTo(false, scope) else { val m = snap(o.y).coerceAtMost(1425); drag = m to m + 60 } },
           onDrag = { change, _ -> drag = drag?.let { (from, _) -> from to snap(change.position.y).coerceAtLeast(from + 15).coerceAtMost(1440) } },
           onDragEnd = {
-            drag?.let { (from, to) -> model.newEventOn(c.optString("date"), "%02d:%02d".format(from / 60, from % 60), "%02d:%02d".format(minOf(to, 1439) / 60, minOf(to, 1439) % 60)) }
+            drag?.let { (from, to) -> model.newEventOn(date, "%02d:%02d".format(from / 60, from % 60), "%02d:%02d".format(minOf(to, 1439) / 60, minOf(to, 1439) % 60)) }
             drag = null
           },
           onDragCancel = { drag = null },
@@ -980,106 +1020,116 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, scope
       drawLine(line, Offset(0f, 0f), Offset(0f, size.height), 1f)
     }
     val bg = MaterialTheme.colorScheme.background
+    val surface = MaterialTheme.colorScheme.surface
     val timed = c.arr("timed")
-    // Each group's first event (it names the group), and the group spread out here, if any.
-    val firsts = timed.groupBy { it.optInt("cluster") }.mapValues { it.value.first().optString("key") }
-    val spreadHere = model.spread?.blocks(c)?.first()?.optInt("cluster")
-    timed.forEach { b -> key(b.optString("key")) {
-      val depth = b.optInt("depth")
+    // How many lanes the day's most overlapping events need spread out (at least two lanes' worth of sheet).
+    val lanesNeeded = maxOf(2, timed.maxOfOrNull { it.optInt("lanes") } ?: 1)
+
+    /**
+     * Where an event sits: stacked like sheets of paper (the core's depth and shift, the same on
+     * every platform: each sheet over the ones it overlaps further right, about 14 a level at first,
+     * never past 55% of the day, moved down past the titles above it as far as its length allows,
+     * kept inside the day), or, while its day is spread out, in its own lane side by side on the
+     * sheet: 130 a lane, centred on the day, past the time column, the sheet 10 inside the grid
+     * (as on the Mac). `rest`: where it's heading (mid-swipe, the nearer end).
+     */
+    fun place(b: JSONObject, rest: Boolean = false): Place {
       val start = b.optInt("start")
+      val top = HOUR * (start / 60f) + 1.dp
       val full = HOUR * ((b.optInt("end") - start) / 60f) - 2.dp
-      // Stacked (the core's depth and shift), the same on every platform: each sheet over
-      // the ones it overlaps further right (about 14 a level at first, every level distinct,
-      // never past 55% of the day), so the ones below show their edge; and moved down past
-      // the titles above it as far as its length allows, kept inside the day.
+      val depth = b.optInt("depth")
       val cap = w * 0.55f
       val indent = if (depth > 0 && cap > 0.dp) cap * (1f - exp(-14f * depth / cap.value)) else 0.dp
       val shift = b.optDouble("shift", 0.0).toFloat().dp
-      val stackedH = maxOf(22.dp, full - shift)
-      val stackedY = minOf(HOUR * (start / 60f) + 1.dp + shift, HOUR * 24 - stackedH)
-      // Spread out: its own lane, side by side, as far as the swipe has gone.
-      val group = Spread(c.optString("date"), firsts[b.optInt("cluster")] ?: b.optString("key"))
-      val a = if (spreadHere == b.optInt("cluster")) model.spread?.amount ?: 0f else 0f
+      val height = maxOf(22.dp, full - shift)
+      val stacked = Place(indent + 2.dp, minOf(top + shift, HOUR * 24 - height), maxOf(8.dp, w - indent - 4.dp), height)
+      val a0 = open ?: return stacked
+      val sw = minOf(gridW - 20.dp - ruler, maxOf(w, 130.dp * lanesNeeded))
+      val x0 = minOf(maxOf(colX + w / 2 - (sw + ruler) / 2, 10.dp), gridW - 10.dp - sw - ruler) + ruler - colX
       val lanes = maxOf(1, b.optInt("lanes"))
-      val offered = canSpread(lanes)
-      val mixDp = { x: androidx.compose.ui.unit.Dp, y: androidx.compose.ui.unit.Dp -> x + (y - x) * a }
-      val x = mixDp(indent, w / lanes * b.optInt("lane"))
-      val bw = mixDp(w - indent, w / lanes)
-      val top = mixDp(stackedY, minOf(HOUR * (start / 60f) + 1.dp, HOUR * 24 - maxOf(22.dp, full)))
-      val h = mixDp(stackedH, maxOf(22.dp, full))
-      val lifted = depth > 0 && a < 0.5f
-      val col = Colors.of(b.optString("color"))
-      val answer = b.text("answer")
-      val shape = RoundedCornerShape(7.dp)
-      val src = remember { MutableInteractionSource() }
-      val pressed by src.collectIsPressedAsState()
-      Box(
-        Modifier.offset(x = x + 2.dp, y = top).width(bw - 4.dp).height(h).scale(if (pressed) 0.98f else 1f)
-          // Opaque, also when faded, and outlined: a sheet on top hides the ones under it.
-          .then(if (lifted) Modifier.shadow(2.dp, shape) else Modifier)
-          .clip(shape).background(bg).alpha(fadeOf(b)).eventLook(col, answer, tintOf(b), shape)
-          .then(if (lifted) Modifier.border(1.dp, bg, shape) else Modifier)
-          // Sideways on overlapping events: spread them out side by side (or back).
-          // Where spreading wouldn't give the lanes more room it isn't offered, but a spread group still folds.
-          .then(if (lanes > 1 && (offered || model.spread != null)) Modifier.pointerInput(group, lanes, offered) {
-            var target: Spread? = null
-            var from = 0f
-            var dx = 0f
-            // Cut off mid-drag (the group changed under the finger): it still springs to an end.
-            try { detectHorizontalDragGestures(
-              // A drag moves the group already spread out, wherever it starts (as on the Mac); else this one.
-              onDragStart = {
-                val open = model.spread?.takeIf { it.amount > 0.02f }
-                target = open ?: group.takeIf { offered }
-                from = open?.amount ?: 0f
-                dx = 0f
-                if (target != null) model.spreadJob?.cancel()
-              },
-              onDragEnd = { if (target != null) { val now = model.spread?.amount ?: 0f; model.spreadTo(if (from > 0.5f) now > 0.7f else now >= 0.3f, scope) }; target = null },
-              onDragCancel = { if (target != null) model.spreadTo(from > 0.5f, scope); target = null },
-            ) { change, amount ->
-              val g = target ?: return@detectHorizontalDragGestures
-              change.consume()
-              dx += amount / density.density
-              model.spreadDrag(g, from, dx)
-            } } finally { if (target != null) model.spreadTo(from > 0.5f, scope) }
-          } else Modifier)
-          .clickable(src, null) { model.open(b.optString("key")) },
-      ) {
-        Box(Modifier.width(3.dp).fillMaxHeight().background(col.copy(alpha = tint(TintKind.of(b)).edge)))
-        val fg = mix(col, 0.55f, MaterialTheme.colorScheme.onSurface)
-        val short = h < 38.dp
-        Column(Modifier.padding(start = 8.dp, end = 4.dp, top = if (short) 2.dp else 3.dp).fillMaxHeight(), verticalArrangement = if (short) Arrangement.Center else Arrangement.spacedBy(1.dp)) {
-          val where = if (h >= 76.dp) b.optString("place") else ""
-          val room = maxOf(1, ((h.value - 5 - if (where.isNotEmpty()) 15 else 0) / 15).toInt())
-          val timeLine = h >= 38.dp && room > 1
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              buildAnnotatedString {
-                append(b.optString("title"))
-                if (short) withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)) { append(" " + b.optString("startTime")) }
-              },
-              fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 15.sp, color = fg, maxLines = if (timeLine) room - 1 else room, overflow = TextOverflow.Ellipsis,
-              textDecoration = if (answer == "no") TextDecoration.LineThrough else null, modifier = Modifier.weight(1f, fill = false),
-            )
-            // The kind's mark stays on a one-line block too, where there's room.
-            if (short && bw >= 90.dp) {
-              if (b.optBoolean("join")) Icon24("video", size = 11.dp, stroke = 2f, tint = fg.copy(alpha = 0.85f))
+      val side = Place(x0 + sw * (b.optInt("lane").toFloat() / lanes) + 2.dp, minOf(top, HOUR * 24 - maxOf(22.dp, full)), maxOf(8.dp, sw / lanes - 4.dp), maxOf(22.dp, full))
+      val a = if (rest) (if (a0 >= 0.5f) 1f else 0f) else a0
+      fun m(x: Dp, y: Dp) = x + (y - x) * a
+      return Place(m(stacked.x, side.x), m(stacked.y, side.y), m(stacked.w, side.w), m(stacked.h, side.h))
+    }
+    // The events side to side, while spread out: the sheet goes around them.
+    val box = if (open != null && timed.isNotEmpty()) timed.map { place(it) }.reduce(Place::union) else null
+    if (box != null) {
+      val p = 8.dp * lift
+      val x0 = box.x - p - ruler * lift
+      Sheet(lift, ruler, Modifier.at(Place(x0, 0.dp, box.x + box.w + p - x0, HOUR * 24)))
+    }
+    // The events (and timed tasks) as one layer, so while another day is spread out they step
+    // back together, a stacked event never showing through the one on top.
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1 - 0.75f * recede }) {
+      timed.forEach { b -> key(b.optString("key")) {
+        val r = place(b)
+        // Its text is laid out at the size it's heading to, so it doesn't reflow on the way.
+        val lay = place(b, rest = true)
+        val h = lay.h
+        val bw = lay.w
+        val deep = b.optInt("depth") > 0
+        val col = Colors.of(b.optString("color"))
+        val answer = b.text("answer")
+        val shape = RoundedCornerShape(7.dp)
+        val src = remember { MutableInteractionSource() }
+        val pressed by src.collectIsPressedAsState()
+        // 0 stacked … 1 spread out: on the sheet, side by side, a calendar-coloured edge instead of a lift.
+        val rest = if (deep) 0.28f else 0f
+        val dark = (rest + (0.12f - rest) * lift) / 0.28f
+        // Opaque (on the sheet: the sheet's colour under it), also when faded: a sheet on top hides the ones under it.
+        val under = mix(surface, SHEET_LIFT * lift, bg)
+        Box(
+          Modifier.at(r).scale(if (pressed) 0.98f else 1f)
+            // Softer by a smaller lift (shadow colours need Android 9).
+            .then(if (dark > 0.01f) Modifier.shadow(2.dp * dark.coerceAtMost(1f), shape) else Modifier)
+            .clip(shape).background(under).alpha(fadeOf(b)).eventLook(col, answer, tintOf(b), shape, under)
+            .then(if (deep && lift < 1f) Modifier.border(1.dp, bg.copy(alpha = 1 - lift), shape) else Modifier)
+            .then(if (lift > 0f) Modifier.border(1.dp, col.copy(alpha = 0.3f * lift), shape) else Modifier)
+            // Sideways on an event: its whole day spreads out (or back).
+            .then(swipe)
+            // While another day is spread out, a tap here only folds it.
+            .clickable(src, null) { if (shown != null && shown.date != date) model.spreadTo(false, scope) else model.open(b.optString("key")) },
+        ) {
+          Box(Modifier.width(3.dp).fillMaxHeight().background(col.copy(alpha = tint(TintKind.of(b)).edge)))
+          val fg = mix(col, 0.55f, MaterialTheme.colorScheme.onSurface)
+          val short = h < 38.dp
+          // At the size it's heading to; the block clips it on the way, so it doesn't re-wrap every frame.
+          Column(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).size(bw, h).padding(start = 8.dp, end = 4.dp, top = if (short) 2.dp else 3.dp), verticalArrangement = if (short) Arrangement.Center else Arrangement.spacedBy(1.dp)) {
+            val where = if (h >= 76.dp) b.optString("place") else ""
+            val room = maxOf(1, ((h.value - 5 - if (where.isNotEmpty()) 15 else 0) / 15).toInt())
+            val timeLine = h >= 38.dp && room > 1
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                buildAnnotatedString {
+                  append(b.optString("title"))
+                  if (short) withStyle(SpanStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium)) { append(" " + b.optString("startTime")) }
+                },
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 15.sp, color = fg, maxLines = if (timeLine) room - 1 else room, overflow = TextOverflow.Ellipsis,
+                textDecoration = if (answer == "no") TextDecoration.LineThrough else null, modifier = Modifier.weight(1f, fill = false),
+              )
+              // The kind's mark stays on a one-line block too, where there's room.
+              if (short && bw >= 90.dp) {
+                if (b.optBoolean("join")) Icon24("video", size = 11.dp, stroke = 2f, tint = fg.copy(alpha = 0.85f))
+                if (b.optBoolean("repeats")) Icon24("repeat", size = 10.dp, stroke = 2.2f, tint = fg.copy(alpha = 0.85f))
+              }
+            }
+            if (timeLine) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(b.optString("time"), fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
+              // A camera for a meeting to join, arrows for a repeating event.
+              if (b.optBoolean("join")) Icon24("video", size = 12.dp, stroke = 2f, tint = fg.copy(alpha = 0.85f))
               if (b.optBoolean("repeats")) Icon24("repeat", size = 10.dp, stroke = 2.2f, tint = fg.copy(alpha = 0.85f))
             }
+            if (where.isNotEmpty()) Text(where, fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
-          if (timeLine) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(b.optString("time"), fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.85f), maxLines = 1)
-            // A camera for a meeting to join, arrows for a repeating event.
-            if (b.optBoolean("join")) Icon24("video", size = 12.dp, stroke = 2f, tint = fg.copy(alpha = 0.85f))
-            if (b.optBoolean("repeats")) Icon24("repeat", size = 10.dp, stroke = 2.2f, tint = fg.copy(alpha = 0.85f))
-          }
-          if (where.isNotEmpty()) Text(where, fontSize = 12.sp, lineHeight = 15.sp, color = fg.copy(alpha = 0.85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-      }
+      } }
+      // On a spread day they would cross the lanes: they fade out until it folds. While any day is
+      // spread out they can't be tapped (a tap folds it, as on the Mac).
+      c.arr("tasksTimed").forEach { t ->
+        TaskMark(t.optString("title"), Modifier.offset(y = HOUR * (t.optInt("minute") / 60f)).padding(horizontal = 2.dp).fillMaxWidth().alpha(1 - lift), enabled = shown == null) { model.open(t.optString("key")) }
       }
     }
-    c.arr("tasksTimed").forEach { t -> TaskMark(t.optString("title"), Modifier.offset(y = HOUR * (t.optInt("minute") / 60f)).padding(horizontal = 2.dp).fillMaxWidth()) { model.open(t.optString("key")) } }
     drag?.let { (from, to) ->
       val shape = RoundedCornerShape(7.dp)
       Box(Modifier.offset(y = HOUR * (from / 60f)).fillMaxWidth().height(HOUR * ((to - from) / 60f)).padding(horizontal = 2.dp).alpha(0.85f).clip(shape).background(mix(accent, 0.24f, MaterialTheme.colorScheme.background)).border(1.dp, accent, shape)) {
@@ -1089,44 +1139,148 @@ private fun DayColumn(model: CalendarModel, c: JSONObject, nowMinute: Int, scope
     }
     if (c.optBoolean("today")) {
       val y = HOUR * (nowMinute / 60f)
-      Box(Modifier.offset(y = y - 1.dp).fillMaxWidth().height(2.dp).background(red))
-      Box(Modifier.offset(x = (-5).dp, y = y - 5.dp).size(10.dp).clip(CircleShape).background(red))
+      // While spread out: across the sheet's events, a little past them (at 0 exactly the day).
+      val x = box?.let { it.x - 2.dp - 6.dp * lift } ?: 0.dp
+      Box(Modifier.at(Place(x, y - 1.dp, box?.let { it.w + 4.dp + 12.dp * lift } ?: w, 2.dp)).background(red))
+      Box(Modifier.at(Place(x - 5.dp, y - 5.dp, 10.dp, 10.dp)).clip(CircleShape).background(red))
     }
   }
 }
 
 /**
- * Which group of overlapping events is spread out, and how far: 0 stacked, 1 side by side.
- * The group is the one whose first event is `first` on `date`, so it stays the same group
- * when the day's events change (and is gone when that event no longer leads one).
+ * The raised sheet under a spread-out day's events (`a`: how far): a column from the top of the
+ * day to its end, around the events side to side, with a time column down its left edge and every
+ * other hour striped, so each event lines up with its time (as on the Mac).
  */
-data class Spread(val date: String, val first: String, val amount: Float = 0f) {
-  fun same(o: Spread?) = o?.date == date && o.first == first
+@Composable
+private fun Sheet(a: Float, ruler: Dp, modifier: Modifier) {
+  val bg = MaterialTheme.colorScheme.background
+  val raised = mix(MaterialTheme.colorScheme.surface, SHEET_LIFT, bg)
+  val stripe = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.02f)
+  val hourLine = Tokens.line.copy(alpha = Tokens.line.alpha * 0.55f)
+  val edge = Tokens.lineStrong
+  val labelColor = Tokens.text2
+  // All 23 labels stay measured while the sheet animates.
+  val measurer = rememberTextMeasurer(cacheSize = 32)
+  val style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum", color = labelColor)
+  val labels = remember(UuobSettings.hour12) { (1..23).map { app.uuob.client.hourLabel(it.toLong(), UuobSettings.hour12) } }
+  // The times come in once the events are on their way out.
+  val times = ((a - 0.25f) / 0.5f).coerceIn(0f, 1f)
+  Canvas(modifier.graphicsLayer { alpha = a; shadowElevation = 10.dp.toPx(); shape = RectangleShape; clip = false }.background(raised)) {
+    val hourPx = HOUR.toPx()
+    val rw = ruler.toPx()
+    for (h in 0 until 24) {
+      val hy = h * hourPx
+      if (h % 2 == 0) drawRect(stripe, Offset(0f, hy), Size(size.width, hourPx), alpha = times)
+      drawLine(hourLine, Offset(rw, hy + 0.5f), Offset(size.width, hy + 0.5f), 1f, alpha = times)
+      if (h > 0) {
+        val t = measurer.measure(labels[h - 1], style)
+        drawText(t, topLeft = Offset(rw - 8.dp.toPx() - t.size.width, hy - t.size.height / 2f), alpha = times)
+      }
+    }
+    // Hairline sides.
+    val e = 0.5.dp.toPx()
+    drawRect(edge, Offset.Zero, Size(e, size.height))
+    drawRect(edge, Offset(size.width - e, 0f), Size(e, size.height))
+  }
 }
 
-/** The group's events in day `c` (its first one leads them), or null when it isn't there or no longer overlaps. */
-private fun Spread.blocks(c: JSONObject): List<JSONObject>? {
-  if (c.optString("date") != date) return null
-  val timed = c.arr("timed")
-  val head = timed.firstOrNull { it.optString("key") == first } ?: return null
-  val group = timed.filter { it.optInt("cluster") == head.optInt("cluster") }
-  return group.takeIf { it.first().optString("key") == first && head.optInt("lanes") > 1 }
+/** A rectangle in dp. */
+private data class Place(val x: Dp, val y: Dp, val w: Dp, val h: Dp) {
+  fun union(o: Place): Place {
+    val x0 = minOf(x, o.x)
+    val y0 = minOf(y, o.y)
+    return Place(x0, y0, maxOf(x + w, o.x + o.w) - x0, maxOf(y + h, o.y + o.h) - y0)
+  }
 }
 
-/** A sideways drag of `dx` dp on a group: from stacked it spreads them out (200 dp: all the way), from spread out it folds them back. */
+/** Laid out at `p`, also past the parent's edges: a spread-out day's sheet lies over the days beside it. */
+private fun Modifier.at(p: Place) = layout { m, _ ->
+  val placed = m.measure(Constraints.fixed(p.w.roundToPx().coerceAtLeast(0), p.h.roundToPx().coerceAtLeast(0)))
+  layout(0, 0) { placed.place(p.x.roundToPx(), p.y.roundToPx()) }
+}
+
+/** The day spread out, and how far: 0 stacked, 1 side by side on its sheet. */
+data class Spread(val date: String, val amount: Float = 0f)
+
+/** How far a drag or swipe goes to spread a day all the way, in dp (as on the Mac). */
+private const val SPREAD_TRAVEL = 110f
+/** How far a spread-out day's sheet (and its events' backing) goes from the page's colour toward the raised one. */
+private const val SHEET_LIFT = 0.5f
+
+/** What a drag in `date` moves: the day already spread out, wherever the drag is (so it folds), else `date` itself. */
+private fun CalendarModel.spreadGroup(date: String): Pair<Spread, Float> =
+  spread?.takeIf { it.amount > 0.02f }?.let { it to it.amount } ?: (Spread(date) to 0f)
+
+/** A sideways drag of `dx` dp: from stacked it spreads the day out (SPREAD_TRAVEL: all the way), from spread out it folds it back. */
 private fun CalendarModel.spreadDrag(group: Spread, from: Float, dx: Float) {
-  // On from where it was (a spring may have been mid-way), toward the other end.
-  spread = group.copy(amount = (if (from > 0.5f) from - abs(dx) / 200f else from + abs(dx) / 200f).coerceIn(0f, 1f))
+  // A day that can't spread any more (gone, emptied, no room) is left alone.
+  if (group.date !in spreadable) return
+  val moved = abs(dx) / SPREAD_TRAVEL
+  spread = group.copy(amount = (if (from > 0.5f) 1 - moved else moved).coerceIn(0f, 1f))
 }
 
-/** Springs to side by side, or back to stacked (and then, if it's still that group, nothing is spread). */
+/** On letting go: a flick (`speed`, dp a second along the drag) goes all the way; else past 30 % of the way it goes on, below it goes back. */
+private fun CalendarModel.spreadEnd(startedOpen: Boolean, speed: Float, scope: CoroutineScope) {
+  val g = spread ?: return
+  val moved = if (startedOpen) 1 - g.amount else g.amount
+  val goOn = speed > 350f || (speed > -350f && moved >= 0.3f)
+  spreadTo(startedOpen != goOn, scope)
+}
+
+/** A tap on a day's date: it spreads out, its events side by side; again, it goes back. A day with nothing to spread is left alone. */
+private fun CalendarModel.spreadDay(date: String, can: Boolean, scope: CoroutineScope) {
+  if (spread?.date == date) return spreadTo(false, scope)
+  if (!can) return
+  unspread()
+  spread = Spread(date)
+  spreadTo(true, scope)
+}
+
+/**
+ * Sideways in a day: it spreads out following the finger (or the day spread out folds), as on
+ * the Mac. Whether it may is decided when the finger goes down, so a day with nothing to spread
+ * leaves the gesture to scrolling, and a reload mid-swipe doesn't cut it off. The way counts
+ * from where the finger went down, the touch slop included.
+ */
+private fun Modifier.spreadSwipe(model: CalendarModel, date: String, scope: CoroutineScope) = pointerInput(date) {
+  awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val (group, from) = model.spreadGroup(date)
+    if (from <= 0f && date !in model.spreadable) return@awaitEachGesture
+    var dx = 0f
+    val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+      change.consume()
+      dx = (over + (if (over < 0) -viewConfiguration.touchSlop else viewConfiguration.touchSlop)) / density
+    } ?: return@awaitEachGesture
+    model.spreadJob?.cancel()
+    val speed = VelocityTracker()
+    speed.addPosition(drag.uptimeMillis, Offset(dx, 0f))
+    model.spreadDrag(group, from, dx)
+    var ended = false
+    try {
+      ended = horizontalDrag(drag.id) { change ->
+        dx += change.positionChange().x / density
+        change.consume()
+        speed.addPosition(change.uptimeMillis, Offset(dx, 0f))
+        model.spreadDrag(group, from, dx)
+      }
+    } finally {
+      // Let go: a flick or 30 % goes on; cut off: back to where it was.
+      if (ended) model.spreadEnd(from > 0.5f, speed.calculateVelocity().x * (if (dx < 0) -1 else 1), scope)
+      else model.spreadTo(from > 0.5f, scope)
+    }
+  }
+}
+
+/** Springs the day out side by side, or back to stacked (and then, if it's still that day, nothing is spread). */
 private fun CalendarModel.spreadTo(open: Boolean, scope: CoroutineScope) {
   val g = spread ?: return
   spreadJob?.cancel()
   spreadJob = scope.launch {
-    animate(g.amount, if (open) 1f else 0f, animationSpec = spring()) { v, _ -> if (g.same(spread)) spread = spread?.copy(amount = v) }
+    animate(g.amount, if (open) 1f else 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 1400f)) { v, _ -> if (spread?.date == g.date) spread = spread?.copy(amount = v) }
     val now = spread
-    if (!open && g.same(now) && now != null && now.amount < 0.01f) spread = null
+    if (!open && now?.date == g.date && now.amount < 0.01f) spread = null
   }
 }
 
