@@ -221,37 +221,47 @@ private class Timeline(val ctx: Context, wDp: Int, hDp: Int, val night: Boolean)
         } else c.drawText("+${chips.size}", cx, band / 2 + chipPaint.textSize / 3, paint(12f, text2))
       }
 
-      // Events (one without an end as half an hour), side by side where they overlap.
-      class Block(val item: Upcoming.Item, val a: Long, val b: Long) { var column = 0; var columns = 1 }
+      // Events (one without an end as half an hour), stacked like sheets of paper where they
+      // overlap, as in Calendar: each over the ones still on when it starts (at least 15 minutes
+      // each), a level further right, and moved down just past their titles as far as its own
+      // length allows. Earliest first, shorter first on a tie, so the longer one lies on top.
+      // The order and who lies over whom go by the real times (as in Calendar); where a sheet is
+      // drawn starts at the top of the hours shown at the earliest.
+      class Block(val item: Upcoming.Item, val end: Long) { val a = maxOf(item.start, from); var depth = 0; var shift = 0f }
       val blocks = items.filter { it.timed }
-        .map { Block(it, maxOf(it.start, from), minOf(it.end ?: (it.start + 30 * 60_000L), to)) }
-        .filter { it.b > it.a }
-        .sortedBy { it.a }
-      var i = 0
-      while (i < blocks.size) {
-        // A run of blocks that overlap one another shares the width.
-        var j = i
-        var end = blocks[i].b
-        while (j + 1 < blocks.size && blocks[j + 1].a < end) end = maxOf(end, blocks[++j].b)
-        val ends = mutableListOf<Long>()
-        for (k in i..j) {
-          val free = ends.indexOfFirst { it <= blocks[k].a }
-          blocks[k].column = if (free >= 0) free else ends.size
-          if (free >= 0) ends[free] = blocks[k].b else ends += blocks[k].b
-        }
-        for (k in i..j) blocks[k].columns = ends.size
-        i = j + 1
-      }
+        .map { Block(it, it.end ?: (it.start + 30 * 60_000L)) }
+        .filter { it.end > from && it.item.start < to }
+        .sortedWith(compareBy({ it.item.start }, { it.end }))
       val timePaint = paint(11f, text2)
       val titlePaint = paint(13f, text, bold = true)
+      // A title's line (what a sheet on top moves down past), and the shortest a sheet is drawn.
+      val title = dp(4f) + titlePaint.textSize * 1.25f
+      val shortest = titlePaint.textSize + dp(8f)
+      for ((k, bl) in blocks.withIndex()) {
+        val under = blocks.subList(0, k).filter { maxOf(it.end, it.item.start + 15 * 60_000L) > bl.item.start }
+        bl.depth = under.maxOfOrNull { it.depth + 1 } ?: 0
+        // Its whole length counts, also past the hours shown (the part below is cut off).
+        val room = maxOf(0f, y(bl.end) - y(bl.a) - dp(2f) - shortest)
+        bl.shift = minOf(room, maxOf(0f, under.maxOfOrNull { y(it.a) + it.shift + title - y(bl.a) } ?: 0f))
+      }
+      val bottom = band + shown * band
+      // About 14dp a level at first, every level still apart, never past 55% of the day (as in Calendar).
+      val cap = colW * 0.55f
       for (bl in blocks) {
         val col = color(bl.item.color)
-        val w = (colW - dp(2f)) / bl.columns
-        val r = RectF(x0 + dp(2f) + bl.column * w, y(bl.a) + dp(1f), x0 + dp(2f) + (bl.column + 1) * w - dp(2f), y(bl.b) - dp(1f))
-        c.drawRoundRect(r, dp(5f), dp(5f), fill(tinted(col)))
-        c.drawRect(r.left, r.top, r.left + dp(3f), r.bottom, fill(col))
+        val indent = if (bl.depth > 0 && cap > 0) cap * (1 - kotlin.math.exp(-dp(14f) * bl.depth / cap)) else 0f
+        val height = maxOf(shortest, y(bl.end) - y(bl.a) - dp(2f) - bl.shift)
+        // Past the hours shown it is cut off (a sheet moved down there may not show at all),
+        // so the title of the earlier one above it stays readable.
+        val top = y(bl.a) + dp(1f) + bl.shift
+        if (top >= bottom - dp(2f)) continue
+        val r = RectF(x0 + dp(2f) + indent, top, x1 - dp(2f), minOf(top + height, bottom))
+        // Solid, so a sheet on top hides the ones under it; one on top has a light shadow and an edge of the background.
+        val deep = bl.depth > 0
+        c.drawRoundRect(r, dp(5f), dp(5f), fill(tinted(col)).apply { if (deep) setShadowLayer(dp(2f), 0f, dp(1f), alpha(Color.BLACK, 0.28f)) })
         c.save()
         c.clipRect(r)
+        c.drawRect(r.left, r.top, r.left + dp(3f), r.bottom, fill(col))
         val tx = r.left + dp(7f)
         val room = r.right - tx - dp(3f)
         val time = Upcoming.clock(bl.item.start, hour12)
@@ -262,6 +272,11 @@ private class Timeline(val ctx: Context, wDp: Int, hDp: Int, val night: Boolean)
           c.drawText(TextUtils.ellipsize(bl.item.title, titlePaint, room, TextUtils.TruncateAt.END).toString(), tx, r.centerY() + titlePaint.textSize / 3, titlePaint)
         }
         c.restore()
+        if (deep) {
+          val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(1f); color = bg }
+          val half = dp(0.5f)
+          c.drawRoundRect(RectF(r.left + half, r.top + half, r.right - half, r.bottom - half), dp(5f), dp(5f), edge)
+        }
       }
     }
 
