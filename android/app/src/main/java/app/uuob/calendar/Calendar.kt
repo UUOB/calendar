@@ -1492,8 +1492,8 @@ private fun TaskCard(model: CalendarModel, c: JSONObject) {
   val from = c.optString("from")
   val open = remember(from) { ctx.packageManager.getLaunchIntentForPackage("app.uuob.${c.optString("app")}") }
   DetailSheet(c.optString("title"), { model.card = null }) {
-    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    Spacer(Modifier.height(6.dp))
+    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+    Spacer(Modifier.height(10.dp))
     IconRow("tasks", last = !c.optBoolean("hasNotes") && open == null) { Text("A task from $from", fontSize = 16.sp, modifier = Modifier.weight(1f)) }
     if (c.optBoolean("hasNotes")) LinkedText(c.arr("notes"), Modifier.padding(top = 14.dp))
     if (open != null) Btn("Open in $from", { model.card = null; ctx.startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }, Modifier.fillMaxWidth().padding(top = 18.dp), lg = true)
@@ -1510,9 +1510,9 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
   DetailSheet(c.optString("title"), { model.card = null }, actions = {
     if (c.optBoolean("canEdit")) IconBtn("edit", { model.edit(c.getJSONObject("event").optString("key")) }, size = 19.dp, description = "Edit")
   }) {
-    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
-    c.text("repeat")?.let { Text(it, fontSize = 14.sp, color = Tokens.text2, modifier = Modifier.padding(top = 2.dp)) }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+    Text(c.optString("when"), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
+    c.text("repeat")?.let { Text(it, fontSize = 14.sp, color = Tokens.text2, modifier = Modifier.padding(top = 6.dp)) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
       Box(Modifier.size(9.dp).clip(CircleShape).background(Colors.of(c.optString("color")))); Spacer(Modifier.width(7.dp))
       Text(c.optString("calendar"), fontSize = 14.sp, color = Tokens.text2)
     }
@@ -1523,7 +1523,7 @@ private fun CardSheet(model: CalendarModel, c: JSONObject) {
         Text(m.optString("host"), color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
       }
     }
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(10.dp))
     if (c.optString("place").isNotEmpty()) IconRow("place") { Text(c.optString("place"), fontSize = 16.sp, modifier = Modifier.weight(1f)) }
     c.text("url")?.let { u -> IconRow("link", Modifier.clickable { runCatching { uri.openUri(u) } }, tint = MaterialTheme.colorScheme.primary) { Text(c.optString("url_shown"), fontSize = 16.sp, color = Tokens.accentText, modifier = Modifier.weight(1f)) } }
     if (c.optBoolean("timed")) IconRow("bell") {
