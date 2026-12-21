@@ -795,7 +795,10 @@ private fun Header(model: CalendarModel, s: JSONObject, wide: Boolean, narrow: B
     Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Row(Modifier.fillMaxWidth().heightIn(min = TitleRowHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         leadBtn()
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { switch() }
+        // The menu's glyph is drawn at the page edge, short of its 40 box, so centred the switcher sits nearer the + than
+        // the glyph. Moved left by half the difference (the box less the glyph's width), its two gaps look the same.
+        val balance = if (lead != null) (inkShift(lead.icon, 22.dp, 40.dp, Edge.Start) - inkShift(lead.icon, 22.dp, 40.dp, Edge.End)) / 2 else 0.dp
+        Box(Modifier.weight(1f).offset(x = balance), contentAlignment = Alignment.Center) { switch() }
         new()
       }
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
