@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Comment=Calendar, kept in your own UUOB
+Exec=uuob-calendar
+Icon=app.uuob.calendar
+Terminal=false
+Categories=Office;Calendar;
+Keywords=events;schedule;tasks;
+StartupNotify=true
+StartupWMClass=app.uuob.calendar
